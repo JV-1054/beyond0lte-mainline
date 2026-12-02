@@ -3038,6 +3038,27 @@ static bool brcmf_pcie_alive_after_perst(struct brcmf_pciedev_info *devinfo)
 	return posted == devinfo->shared.tcm_base_address;
 }
 
+static void brcmf_pcie_restore_bars(struct pci_dev *pdev)
+{
+	u32 bar0 = 0;
+
+	pci_set_power_state(pdev, PCI_D0);
+	pci_read_config_dword(pdev, PCI_BASE_ADDRESS_0, &bar0);
+	if ((bar0 & PCI_BASE_ADDRESS_MEM_MASK) == 0 && pci_resource_start(pdev, 0)) {
+		dev_info(&pdev->dev, "restoring wiped BAR0/BAR2 after PERST# (bar0=%#llx bar2=%#llx)\n",
+			 (unsigned long long)pci_resource_start(pdev, 0),
+			 (unsigned long long)pci_resource_start(pdev, 2));
+		pci_write_config_dword(pdev, PCI_BASE_ADDRESS_0,
+				       (u32)pci_resource_start(pdev, 0));
+		pci_write_config_dword(pdev, PCI_BASE_ADDRESS_1,
+				       (u32)(pci_resource_start(pdev, 0) >> 32));
+		pci_write_config_dword(pdev, PCI_BASE_ADDRESS_2,
+				       (u32)pci_resource_start(pdev, 2));
+		pci_write_config_dword(pdev, PCI_BASE_ADDRESS_3,
+				       (u32)(pci_resource_start(pdev, 2) >> 32));
+	}
+}
+
 static int brcmf_pcie_pm_leave_D3(struct device *dev)
 {
 	struct brcmf_pciedev_info *devinfo;
@@ -3054,6 +3075,7 @@ static int brcmf_pcie_pm_leave_D3(struct device *dev)
 			return 0;
 		pdev = to_pci_dev(dev);
 		dev_info(dev, "leave_D3: previous probe failed, retrying probe after SYS_SLEEP\n");
+		brcmf_pcie_restore_bars(pdev);
 		err = brcmf_pcie_probe(pdev, NULL);
 		if (err) {
 			exynos9820_pcie_request_wl_reset();
@@ -3140,6 +3162,7 @@ cleanup:
 	pdev = devinfo->pdev;
 	brcmf_pcie_remove(pdev);
 
+	brcmf_pcie_restore_bars(pdev);
 	err = brcmf_pcie_probe(pdev, NULL);
 	if (err) {
 		exynos9820_pcie_request_wl_reset();

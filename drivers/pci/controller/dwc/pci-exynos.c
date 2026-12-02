@@ -253,7 +253,7 @@ static int exynos_pcie_start_link(struct dw_pcie *pci)
 		dw_pcie_writel_dbi(pci, 0xB40, 0x1A);
 		dw_pcie_writel_dbi(pci, 0xB44, 0xEA);
 		val = dw_pcie_readl_dbi(pci, 0x70 + PCI_EXP_LNKCAP);
-		val &= ~(PCI_EXP_LNKCAP_L1EL | PCI_EXP_LNKCAP_MLW | PCI_EXP_LNKCAP_SLS);
+		val &= ~(PCI_EXP_LNKCAP_L1EL | PCI_EXP_LNKCAP_ASPMS | PCI_EXP_LNKCAP_MLW | PCI_EXP_LNKCAP_SLS);
 		val |= (0x7 << 15) | (0x1 << 4) | PCI_EXP_LNKCAP_SLS_5_0GB;
 		dw_pcie_writel_dbi(pci, 0x70 + PCI_EXP_LNKCAP, val);
 		dw_pcie_writel_dbi(pci, 0x40 + PCI_PM_CTRL, 0x0);
@@ -485,7 +485,7 @@ static int exynos_pcie_host_init(struct dw_pcie_rp *pp)
 		dw_pcie_writel_dbi(pci, 0xB40, 0x1A);
 		dw_pcie_writel_dbi(pci, 0xB44, 0xEA);
 		val = dw_pcie_readl_dbi(pci, 0x70 + PCI_EXP_LNKCAP);
-		val &= ~(PCI_EXP_LNKCAP_L1EL | PCI_EXP_LNKCAP_MLW | PCI_EXP_LNKCAP_SLS);
+		val &= ~(PCI_EXP_LNKCAP_L1EL | PCI_EXP_LNKCAP_ASPMS | PCI_EXP_LNKCAP_MLW | PCI_EXP_LNKCAP_SLS);
 		val |= (0x7 << 15) | (0x1 << 4) | PCI_EXP_LNKCAP_SLS_5_0GB;
 		dw_pcie_writel_dbi(pci, 0x70 + PCI_EXP_LNKCAP, val);
 		val = dw_pcie_readl_dbi(pci, 0x70 + PCI_EXP_LNKCTL2);
