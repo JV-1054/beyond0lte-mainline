@@ -28,6 +28,7 @@
 #include <linux/of.h>
 #include <linux/of_irq.h>
 #include <linux/spinlock.h>
+#include <linux/soc/samsung/exynos-pmu.h>
 #include <dt-bindings/input/gpio-keys.h>
 
 struct gpio_button_data {
@@ -377,6 +378,8 @@ static void gpio_keys_gpio_report_event(struct gpio_button_data *bdata)
 		if (state)
 			input_event(input, type, button->code, button->value);
 	} else {
+		if (*bdata->code == KEY_POWER)
+			exynos9820_sleep_defer_ms(2500);
 		input_event(input, type, *bdata->code, state);
 	}
 }

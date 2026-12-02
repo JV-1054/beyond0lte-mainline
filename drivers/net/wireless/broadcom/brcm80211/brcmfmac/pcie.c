@@ -298,6 +298,7 @@ static const struct brcmf_firmware_mapping brcmf_pcie_fwnames[] = {
 #define BRCMF_PCIE_CFGREG_MSI_ADDR_L		0x5C
 #define BRCMF_PCIE_CFGREG_MSI_ADDR_H		0x60
 #define BRCMF_PCIE_CFGREG_MSI_DATA		0x64
+#define BRCMF_PCIE_BAR1_WINDOW			0x84
 #define BRCMF_PCIE_CFGREG_LINK_STATUS_CTRL	0xBC
 #define BRCMF_PCIE_CFGREG_LINK_STATUS_CTRL2	0xDC
 #define BRCMF_PCIE_CFGREG_RBAR_CTRL		0x228
@@ -377,6 +378,7 @@ struct brcmf_pciedev_info {
 	bool mbdata_in_ring;	/* mailbox data goes through the control rings */
 	u32 ds_enter_reqs;	/* deep sleep requests from the dongle */
 	bool irq_allocated;
+	bool irq_disabled;
 	bool wowl_enabled;
 	struct gpiod_lookup_table *wake_lookup;
 	struct gpio_desc *wake_gpio;
@@ -2963,16 +2965,20 @@ static int brcmf_pcie_pm_enter_D3(struct device *dev)
 	brcmf_dbg(PCIE, "Enter\n");
 
 	bus = dev_get_drvdata(dev);
-	if (!bus)
+	if (!bus) {
+		exynos9820_pcie_request_wl_reset();
 		return 0;
+	}
 	devinfo = bus->bus_priv.pcie->devinfo;
 
 	brcmf_pcie_fwcon_timer(devinfo, false);
 	brcmf_bus_change_state(bus, BRCMF_BUS_DOWN);
 
-	/* nothing to put to sleep; its removal is on the way (a refused D3 would only fail the system sleep) */
-	if (brcmf_pcie_gone(devinfo))
+	/* nothing to put to sleep; request a clean WL_REG_ON power-cycle across SYS_SLEEP */
+	if (brcmf_pcie_gone(devinfo)) {
+		exynos9820_pcie_request_wl_reset();
 		return 0;
+	}
 
 	devinfo->mbdata_completed = false;
 	brcmf_pcie_send_mb_data(devinfo, BRCMF_H2D_HOST_D3_INFORM);
@@ -2980,15 +2986,29 @@ static int brcmf_pcie_pm_enter_D3(struct device *dev)
 	wait_event_timeout(devinfo->mbdata_resp_wait, devinfo->mbdata_completed,
 			   BRCMF_PCIE_MBDATA_TIMEOUT);
 	if (!devinfo->mbdata_completed) {
-		/* the link went while it waited: the bus stays down */
-		if (brcmf_pcie_gone(devinfo))
-			return 0;
-		brcmf_err(bus, "Timeout on response for entering D3 substate\n");
-		brcmf_bus_change_state(bus, BRCMF_BUS_UP);
-		return -EIO;
+		/* the link went while it waited or firmware wedged: let SYS_SLEEP power-cycle WL_REG_ON */
+		brcmf_err(bus, "Timeout on response for entering D3 substate; continuing suspend for clean reset\n");
+		devinfo->state = BRCMFMAC_PCIE_STATE_DOWN;
+		brcmf_pcie_intr_disable(devinfo);
+		if (devinfo->irq_allocated && !devinfo->irq_disabled) {
+			disable_irq(devinfo->pdev->irq);
+			devinfo->irq_disabled = true;
+		}
+		return 0;
 	}
 
 	devinfo->state = BRCMFMAC_PCIE_STATE_DOWN;
+
+	/*
+	 * Disable dongle mailbox interrupts and mask the host MSI IRQ before
+	 * PERST# / SYS_SLEEP so no ISR can read unconfigured BAR2/TCM during
+	 * early resume before BAR0/BAR1/0x4e0 are restored.
+	 */
+	brcmf_pcie_intr_disable(devinfo);
+	if (devinfo->irq_allocated && !devinfo->irq_disabled) {
+		disable_irq(devinfo->pdev->irq);
+		devinfo->irq_disabled = true;
+	}
 
 	/* still associated (wowlan): from here on the dongle wakes us */
 	if (devinfo->wake_irq > 0 && devinfo->wowl_enabled &&
@@ -3005,7 +3025,7 @@ static int brcmf_pcie_pm_enter_D3(struct device *dev)
  * the firmware runs on, still associated. The firmware is alive if the word it posted at
  * the top of its RAM at boot is still the address of its shared area.
  */
-static __maybe_unused bool brcmf_pcie_alive_after_perst(struct brcmf_pciedev_info *devinfo)
+static bool brcmf_pcie_alive_after_perst(struct brcmf_pciedev_info *devinfo)
 {
 	u32 posted;
 
@@ -3023,37 +3043,50 @@ static int brcmf_pcie_pm_leave_D3(struct device *dev)
 	struct brcmf_pciedev_info *devinfo;
 	struct brcmf_bus *bus;
 	struct pci_dev *pdev;
+	bool did_perst;
 	int err;
 
 	brcmf_dbg(PCIE, "Enter\n");
 
 	bus = dev_get_drvdata(dev);
-	if (!bus)
-		return 0;
+	if (!bus) {
+		if (!exynos9820_pcie_consume_perst())
+			return 0;
+		pdev = to_pci_dev(dev);
+		dev_info(dev, "leave_D3: previous probe failed, retrying probe after SYS_SLEEP\n");
+		err = brcmf_pcie_probe(pdev, NULL);
+		if (err) {
+			exynos9820_pcie_request_wl_reset();
+			__brcmf_err(NULL, __func__, "retry probe after resume failed, err=%d\n", err);
+		} else {
+			pm_wakeup_event(&pdev->dev, 3000);
+		}
+		return err;
+	}
 	devinfo = bus->bus_priv.pcie->devinfo;
 	brcmf_dbg(PCIE, "Enter, dev=%p, bus=%p\n", dev, bus);
 
 	if (devinfo->wake_irq > 0 && atomic_xchg(&devinfo->wake_armed, 0))
 		disable_irq(devinfo->wake_irq);
 
-	{
-		bool did_perst = exynos9820_pcie_consume_perst();
+	did_perst = exynos9820_pcie_consume_perst();
 
-		if (did_perst) {
-			dev_info(&devinfo->pdev->dev,
-				 "leave_D3: SYS_SLEEP power-cycled BCM4375, reprobing cleanly\n");
-			goto cleanup;
-		}
+	if (did_perst) {
+		dev_info(&devinfo->pdev->dev,
+			 "leave_D3: SYS_SLEEP power-cycled BCM4375, reprobing cleanly\n");
+		goto cleanup;
 	}
 
 	if (brcmf_pcie_gone(devinfo))
 		return 0;
 
 	/*
-	 * After PERST# the BAR0 window points at chipcommon again, whose register at intmask's offset is not 0:
-	 * select the PCIe2 core first and restore the BAR1 window size as brcmf_pcie_attach() sets it.
+	 * After PERST# the BAR0 window points at chipcommon again, and Broadcom's
+	 * vendor BAR1 window register (0x84) and BAR2 size (0x4e0) are reset.
+	 * Restore all three BEFORE any TCM/BAR2 access or re-enabling MSI.
 	 */
 	brcmf_pcie_select_core(devinfo, BCMA_CORE_PCIE2);
+	pci_write_config_dword(devinfo->pdev, BRCMF_PCIE_BAR1_WINDOW, 0);
 	brcmf_pcie_write_reg32(devinfo, BRCMF_PCIE_PCIE2REG_CONFIGADDR, 0x4e0);
 	brcmf_pcie_write_reg32(devinfo, BRCMF_PCIE_PCIE2REG_CONFIGDATA,
 			       brcmf_pcie_read_reg32(devinfo, BRCMF_PCIE_PCIE2REG_CONFIGDATA));
@@ -3062,46 +3095,58 @@ static int brcmf_pcie_pm_leave_D3(struct device *dev)
 		u32 intmask = brcmf_pcie_read_reg32(devinfo, devinfo->reginfo->intmask);
 		u32 mbmask = brcmf_pcie_read_reg32(devinfo, devinfo->reginfo->mailboxmask);
 
-		if (intmask == 0xffffffff || mbmask == 0xffffffff || mbmask == 0) {
+		if (intmask == 0xffffffff || mbmask == 0xffffffff ||
+		    ((did_perst || mbmask == 0) && !brcmf_pcie_alive_after_perst(devinfo))) {
 			u16 cmd = 0;
 			u32 bar0 = 0;
 
 			pci_read_config_word(devinfo->pdev, PCI_COMMAND, &cmd);
 			pci_read_config_dword(devinfo->pdev, PCI_BASE_ADDRESS_0, &bar0);
 			dev_info(&devinfo->pdev->dev,
-				 "leave_D3: reset detected (cmd=0x%04x bar0=0x%08x intmask=0x%08x mbmask=0x%08x), reprobing\n",
-				 cmd, bar0, intmask, mbmask);
+				 "leave_D3: firmware gone (perst=%d cmd=0x%04x bar0=0x%08x intmask=0x%08x mbmask=0x%08x), reprobing\n",
+				 did_perst, cmd, bar0, intmask, mbmask);
 			goto cleanup;
 		}
 	}
 
-	/* Check if device is still up and running, if so we are ready */
+	/* Check if device is still up and running, if so warm-resume without firmware reload */
 	{
 		brcmf_dbg(PCIE, "Try to wakeup device....\n");
 		/* a ring's doorbell only rings while the bus is up */
 		devinfo->state = BRCMFMAC_PCIE_STATE_UP;
 		if (brcmf_pcie_send_mb_data(devinfo, BRCMF_H2D_HOST_D0_INFORM))
 			goto cleanup;
-		brcmf_dbg(PCIE, "Hot resume, continue....\n");
+		dev_info(&devinfo->pdev->dev,
+			 "leave_D3: warm resume OK (perst=%d)\n", did_perst);
 		brcmf_pcie_select_core(devinfo, BCMA_CORE_PCIE2);
+		brcmf_pcie_hostready(devinfo);
 		brcmf_bus_change_state(bus, BRCMF_BUS_UP);
 		brcmf_pcie_intr_enable(devinfo);
-		brcmf_pcie_hostready(devinfo);
+		if (devinfo->irq_allocated && devinfo->irq_disabled) {
+			devinfo->irq_disabled = false;
+			enable_irq(devinfo->pdev->irq);
+		}
 		brcmf_pcie_fwcon_timer(devinfo, true);
 		return 0;
 	}
 
 cleanup:
+	if (devinfo->irq_allocated && devinfo->irq_disabled) {
+		devinfo->irq_disabled = false;
+		enable_irq(devinfo->pdev->irq);
+	}
 	brcmf_chip_detach(devinfo->ci);
 	devinfo->ci = NULL;
 	pdev = devinfo->pdev;
 	brcmf_pcie_remove(pdev);
 
 	err = brcmf_pcie_probe(pdev, NULL);
-	if (err)
+	if (err) {
+		exynos9820_pcie_request_wl_reset();
 		__brcmf_err(NULL, __func__, "probe after resume failed, err=%d\n", err);
-	else
+	} else {
 		pm_wakeup_event(&pdev->dev, 3000);
+	}
 
 	return err;
 }

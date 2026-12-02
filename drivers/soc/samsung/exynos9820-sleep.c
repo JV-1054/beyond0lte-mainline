@@ -24,6 +24,7 @@
 #include <linux/console.h>
 #include <linux/cpu_pm.h>
 #include <linux/debugfs.h>
+#include <linux/firmware/samsung/exynos-acpm-protocol.h>
 #include <linux/io.h>
 #include <linux/memblock.h>
 #include <linux/of.h>
@@ -93,6 +94,20 @@
 #define FLEXPMU_APSOC_DOWN		0x16c
 #define FLEXPMU_MIF_DOWN		0x17c
 
+/* SCI (System Cache / LLC, 0x1A000000) + ACPM IPC channel 10 */
+#define SCI_BASE			0x1a000000
+#define SCI_SIZE			0x1000
+#define SCI_CCM_CONTROL1		0x0a8	/* bit 9: DisableLlc */
+#define SCI_PM_SCI_CTL			0x140	/* bit 25: LLC_En */
+#define SCI_ACPM_CH			10
+#define SCI_CMD_LLC_FLUSH		1
+#define SCI_CMD_LLC_EN_SET(en)		((1u << 12) | (((en) ? 1u : 0u) << 6) | 3u)
+
+/* pinctrl_alive (0x15850000): EINT pending registers for gpa0..gpa3 (0xA00..0xA0C) */
+#define ALIVE_PINCTRL_BASE		0x15850000
+#define ALIVE_PINCTRL_SIZE		0x1000
+#define ALIVE_EINT_PEND			0x0a00
+
 /* PSCI CPU_SUSPEND for the whole system: stock's psci_suspend_customized_finisher for PSCI_SYSTEM_SLEEP,
  * power level 3 (the system), id 0, type 0. Samsung's EL3 keys on the power level. */
 #define PSCI_SYSTEM_SLEEP_STATE		0x03000000
@@ -102,6 +117,14 @@ enum { MODE_OFF, MODE_PATH, MODE_DRY, MODE_SLEEP };
 static int mode;
 module_param(mode, int, 0644);
 MODULE_PARM_DESC(mode, "0 no deep sleep, 1 path only (no PMU, no PSCI), 2 dry run (PMU, no PSCI), 3 sleep");
+
+static int clean_ram = 1;
+module_param(clean_ram, int, 0644);
+MODULE_PARM_DESC(clean_ram, "Cache flush before PSCI sleep: 0 none (stock), 1 full RAM VA walk, 2 set/way dc cisw");
+
+static int llc_ctl = 0;
+module_param(llc_ctl, int, 0644);
+MODULE_PARM_DESC(llc_ctl, "SCI LLC ACPM ch10 control before sleep: 0 untouched, 1 disable LLC, 2 flush LLC");
 
 /* What may wake it. EINT: the PMIC (its RTC alarm) and the power key; through WAKEUP_INT_EN only the EINT
  * gate. The modem (WAKEUP_INT_EN bits 8 and 10) comes once a sleep has been seen to work. */
@@ -125,9 +148,15 @@ struct sleep_ctx {
 	void __iomem *pmu;
 	void __iomem *intr;		/* PMU_INTR_GEN */
 	void __iomem *cmu_cpucl0;	/* 0x1d020000 */
+	void __iomem *cmu_cpucl1;	/* 0x1d030000 */
 	void __iomem *cmu_core;		/* 0x1a030000 */
 	void __iomem *cmu_top;		/* 0x1a240000 */
+	void __iomem *cmu_peris;	/* 0x10020000 */
+	void __iomem *cmu_g3d;		/* 0x18400000 */
+	void __iomem *cmu_mif[4];	/* 0x1bc0..1bf0_0000 */
 	void __iomem *flexpmu;
+	void __iomem *sci;		/* 0x1a000000 */
+	void __iomem *alive;		/* 0x15850000 */
 };
 
 static struct sleep_ctx ctx;
@@ -236,6 +265,39 @@ static const struct {
 };
 static const u32 lpm_regs[] = { 0x0a08, 0x0e00, 0x0e04, 0x0e08, 0x0e0c, 0x0284 };
 static u32 lpm_saved[ARRAY_SIZE(lpm_regs)];
+
+static void pmucal_lpm_handshake_init(void)
+{
+	/* Match downstream flexpmu_cal_system_exynos9820.h pmucal_lpm_init[] for always-on CMUs */
+	rmw(ctx.cmu_top, 0x0850, 0x1, 0x1);			/* CMU_HCHGEN_CLKMUX */
+	rmw(ctx.cmu_core, 0x0850, 0x1, 0x1);			/* CORE_HCHGEN_CLKMUX */
+	rmw(ctx.cmu_cpucl0, 0x0850, 0x7f, 0x01);		/* CPUCL0_HCHGEN_CLKMUX */
+	rmw(ctx.cmu_cpucl0, 0x0840, 0x3fffff, 0x3ff000);	/* CPUCL0_CLKDIV2PH */
+	if (ctx.cmu_cpucl1) {
+		rmw(ctx.cmu_cpucl1, 0x0840, 0x7f, 0x01);	/* CPUCL1_HCHGEN_CLKMUX */
+		rmw(ctx.cmu_cpucl1, 0x0830, 0x3fffff, 0x3ff181);/* CPUCL1_CLKDIV2PH */
+		writel_relaxed(0xffffffff, ctx.cmu_cpucl1 + 0x0820); /* CPUCL1_SHORTSTOP */
+	}
+	for (int i = 0; i < 4; i++)
+		if (ctx.cmu_mif[i])
+			rmw(ctx.cmu_mif[i], 0x0850, 0x1, 0x1);	/* MIF0..3_HCHGEN_CLKMUX */
+	if (ctx.cmu_peris)
+		rmw(ctx.cmu_peris, 0x0850, 0x1f, 0x0);		/* PERIS_HCHGEN_CLKMUX */
+	if (ctx.cmu_g3d && (pmu_read(PMU_G3D_STATUS) & BIT(0))) {
+		rmw(ctx.cmu_g3d, 0x0824, 0x3fffff, 0x3ff181);	/* G3D_CLKDIV2PH */
+		writel_relaxed(0x1, ctx.cmu_g3d + 0x0820);	/* G3D_SHORTSTOP */
+	}
+	writel_relaxed(0x1, ctx.cmu_cpucl0 + 0x0834);		/* CPUCL0_SHORTSTOP_DBG */
+	writel_relaxed(0xffffffff, ctx.cmu_cpucl0 + 0x0820);	/* CPUCL0_SHORTSTOP */
+	writel_relaxed(0x1, ctx.cmu_core + 0x0820);		/* CORE_SHORTSTOP */
+
+	/* Match downstream QCH_CON=6 and EARLY_WAKEUP_DPU_CTRL/DEST */
+	rmw(ctx.cmu_cpucl0, 0x30b4, 0x7, 0x6);
+	for (int i = 0; i < ARRAY_SIZE(core_qch); i++)
+		rmw(ctx.cmu_core, core_qch[i], 0x7, 0x6);
+	rmw(ctx.cmu_top, 0x0884, 0x1, 0x1);
+	writel_relaxed(0x0f001048, ctx.cmu_top + 0x08a0);
+}
 
 static void lpm_sleep(void)
 {
@@ -347,6 +409,7 @@ static void exit_sleep(void)
 	qch_restore();
 	early_wakeup_dpu_restore();
 	tzpc_restore();
+	pmucal_lpm_handshake_init();
 	pads_held = TOP_OUT_PADS;
 }
 
@@ -371,37 +434,144 @@ static void exit_early(void)
  * this state. A set/way clean of every level (#40) did not help either: it reaches only this CPU's own caches, and
  * the kernel runs at EL1 under Samsung's EL2, which may trap set/way. By VA reaches every coherent cache.
  */
-static void sleep_clean_ram(void)
+static u32 sleep_eint_pending(void)
 {
-	phys_addr_t start, end;
+	u32 pend = 0;
+
+	if (!ctx.alive)
+		return 0;
+	for (unsigned int bank = 0; bank < 4; bank++)
+		pend |= (readl_relaxed(ctx.alive + ALIVE_EINT_PEND + bank * 4) & 0xff) << (bank * 8);
+	return pend & eint_wake;
+}
+
+static bool sleep_wakeup_pending(void)
+{
+	return sleep_eint_pending() || pmu_read(PMU_WAKEUP_STAT) ||
+	       pmu_read(PMU_WAKEUP2_STAT);
+}
+
+static bool sleep_clean_ram(void)
+{
+	phys_addr_t start, end, cur;
 	u64 i, t0;
 
 	t0 = __arch_counter_get_cntvct();
-	for_each_mem_range(i, &start, &end)
-		dcache_clean_poc((unsigned long)__va(start), (unsigned long)__va(end));
+	for_each_mem_range(i, &start, &end) {
+		for (cur = start; cur < end; cur += SZ_16M) {
+			phys_addr_t chunk_end = min_t(phys_addr_t, cur + SZ_16M, end);
+
+			if (sleep_wakeup_pending()) {
+				last.clean_ticks = __arch_counter_get_cntvct() - t0;
+				return false;
+			}
+			dcache_clean_poc((unsigned long)__va(cur),
+					 (unsigned long)__va(chunk_end));
+		}
+	}
+	last.clean_ticks = __arch_counter_get_cntvct() - t0;
+	dcache_clean_poc((unsigned long)&last, (unsigned long)(&last + 1));
+	return true;
+}
+
+static void sleep_clean_dcache_sw(void)
+{
+	u64 clidr, ccsidr, t0;
+	unsigned int loc, level, ctype, sets, ways, line_shift, way_shift, s, w;
+
+	t0 = __arch_counter_get_cntvct();
+	dsb(sy);
+	clidr = read_sysreg(clidr_el1);
+	loc = (clidr >> 24) & 7;
+	for (level = 0; level < loc; level++) {
+		ctype = (clidr >> (level * 3)) & 7;
+		if (ctype < 2)
+			continue;
+		write_sysreg(level << 1, csselr_el1);
+		isb();
+		ccsidr = read_sysreg(ccsidr_el1);
+		line_shift = (ccsidr & 7) + 4;
+		ways = ((ccsidr >> 3) & 0x3ff) + 1;
+		sets = ((ccsidr >> 13) & 0x7fff) + 1;
+		way_shift = ways > 1 ? 32 - fls(ways - 1) : 0;
+		for (w = 0; w < ways; w++) {
+			for (s = 0; s < sets; s++) {
+				u64 sw = ((u64)level << 1) |
+					 ((u64)w << way_shift) |
+					 ((u64)s << line_shift);
+				asm volatile("dc cisw, %0" :: "r"(sw));
+			}
+		}
+	}
+	dsb(sy);
+	isb();
 	last.clean_ticks = __arch_counter_get_cntvct() - t0;
 	dcache_clean_poc((unsigned long)&last, (unsigned long)(&last + 1));
 }
 
 static int sleep_finisher(unsigned long state)
 {
-	sleep_clean_ram();
+	int cm = READ_ONCE(clean_ram);
+
+	if (cm == 1) {
+		if (!sleep_clean_ram()) {
+			pr_debug("exynos9820-sleep: aborted during clean_ram (eint=%08x wstat=%08x/%08x)\n",
+				 sleep_eint_pending(), pmu_read(PMU_WAKEUP_STAT),
+				 pmu_read(PMU_WAKEUP2_STAT));
+			return -EAGAIN;
+		}
+	} else if (cm == 2) {
+		sleep_clean_dcache_sw();
+	} else {
+		last.clean_ticks = 0;
+		dcache_clean_poc((unsigned long)&last, (unsigned long)(&last + 1));
+	}
+	if (sleep_wakeup_pending()) {
+		pr_debug("exynos9820-sleep: aborted pre-PSCI (eint=%08x wstat=%08x/%08x)\n",
+			 sleep_eint_pending(), pmu_read(PMU_WAKEUP_STAT),
+			 pmu_read(PMU_WAKEUP2_STAT));
+		return -EAGAIN;
+	}
 	return psci_ops.cpu_suspend(state, __pa_symbol(cpu_resume));
 }
+
+static unsigned long sleep_defer_until;
+
+void exynos9820_sleep_defer_ms(unsigned int ms)
+{
+	unsigned long until = jiffies + msecs_to_jiffies(ms);
+
+	if (time_after(until, READ_ONCE(sleep_defer_until)))
+		WRITE_ONCE(sleep_defer_until, until);
+}
+EXPORT_SYMBOL_GPL(exynos9820_sleep_defer_ms);
 
 /* ---- the platform suspend ops ---- */
 
 static int sleep_begin(suspend_state_t state)
 {
+	int lc;
+
 	/* Not armed: deep sleep fails at once, before anything is frozen. s2idle comes here too (there are no s2idle
 	 * ops), and passes: refused, it was refused every time (2026-11-08, kernel #35). */
 	if (state != PM_SUSPEND_MEM)
 		return 0;
 	if (READ_ONCE(mode) == MODE_OFF)
 		return -EPERM;
+	if (time_before(jiffies, READ_ONCE(sleep_defer_until)))
+		return -EBUSY;
 	/* the SoC sleep takes the power of blocks whose drivers ask pm_suspend_via_firmware() (the PCIe RC) */
 	if (READ_ONCE(mode) == MODE_SLEEP)
 		pm_set_suspend_via_firmware();
+	lc = READ_ONCE(llc_ctl);
+	if (lc == 1 || lc == 2) {
+		u32 resp = 0;
+		u32 cmd0 = (lc == 1) ? SCI_CMD_LLC_EN_SET(0) : SCI_CMD_LLC_FLUSH;
+		int err = exynos_acpm_sci_cmd(SCI_ACPM_CH, cmd0, &resp);
+
+		pr_info("exynos9820-sleep: SCI ACPM ch%u cmd %#x -> err=%d resp=%#x\n",
+			SCI_ACPM_CH, cmd0, err, resp);
+	}
 	/* the time here: in ->enter, timekeeping is suspended and reading it WARNs */
 	last.at_ns = ktime_get_boottime_ns();
 	return 0;
@@ -585,6 +755,12 @@ static int regs_show(struct seq_file *s, void *unused)
 	seq_printf(s, "\nflexpmu: early wake-ups %u, APSOC down %u, MIF down %u, MIF held by %02x\n",
 		   flexpmu_read(FLEXPMU_EARLY_WAKEUP), flexpmu_read(FLEXPMU_APSOC_DOWN),
 		   flexpmu_read(FLEXPMU_MIF_DOWN), (flexpmu_read(FLEXPMU_MIF_REQUEST) >> 16) & 0xff);
+	if (ctx.sci)
+		seq_printf(s, "SCI: CCMControl1 %08x (DisableLlc=%u) PM_SCI_CTL %08x (LLC_En=%u)\n",
+			   readl_relaxed(ctx.sci + SCI_CCM_CONTROL1),
+			   !!(readl_relaxed(ctx.sci + SCI_CCM_CONTROL1) & BIT(9)),
+			   readl_relaxed(ctx.sci + SCI_PM_SCI_CTL),
+			   !!(readl_relaxed(ctx.sci + SCI_PM_SCI_CTL) & BIT(25)));
 	return 0;
 }
 DEFINE_SHOW_ATTRIBUTE(regs);
@@ -637,11 +813,22 @@ static int __init exynos9820_sleep_init(void)
 
 	ctx.intr = map(PMU_INTR_GEN_BASE, PMU_INTR_GEN_SIZE);
 	ctx.cmu_cpucl0 = map(0x1d020000, 0x4000);
+	ctx.cmu_cpucl1 = map(0x1d030000, 0x1000);
 	ctx.cmu_core = map(0x1a030000, 0x4000);
 	ctx.cmu_top = map(0x1a240000, 0x1000);
+	ctx.cmu_peris = map(0x10020000, 0x1000);
+	ctx.cmu_g3d = map(0x18400000, 0x1000);
+	ctx.cmu_mif[0] = map(0x1bc00000, 0x1000);
+	ctx.cmu_mif[1] = map(0x1bd00000, 0x1000);
+	ctx.cmu_mif[2] = map(0x1be00000, 0x1000);
+	ctx.cmu_mif[3] = map(0x1bf00000, 0x1000);
 	ctx.flexpmu = map(FLEXPMU_DBG_BASE, FLEXPMU_DBG_SIZE);
+	ctx.sci = map(SCI_BASE, SCI_SIZE);
+	ctx.alive = map(ALIVE_PINCTRL_BASE, ALIVE_PINCTRL_SIZE);
 	if (!ctx.intr || !ctx.cmu_cpucl0 || !ctx.cmu_core || !ctx.cmu_top)
 		return -ENOMEM;
+
+	pmucal_lpm_handshake_init();
 
 	dir = debugfs_create_dir("exynos9820-sleep", NULL);
 	debugfs_create_file("regs", 0400, dir, NULL, &regs_fops);
@@ -649,7 +836,14 @@ static int __init exynos9820_sleep_init(void)
 
 	register_syscore(&sleep_syscore);
 	suspend_set_ops(&sleep_ops);
-	pr_info("exynos9820-sleep: deep sleep available (mode %d)\n", mode);
+	if (ctx.sci)
+		pr_info("exynos9820-sleep: SCI boot CCMControl1=%08x (DisableLlc=%u) PM_SCI_CTL=%08x (LLC_En=%u)\n",
+			readl_relaxed(ctx.sci + SCI_CCM_CONTROL1),
+			!!(readl_relaxed(ctx.sci + SCI_CCM_CONTROL1) & BIT(9)),
+			readl_relaxed(ctx.sci + SCI_PM_SCI_CTL),
+			!!(readl_relaxed(ctx.sci + SCI_PM_SCI_CTL) & BIT(25)));
+	pr_info("exynos9820-sleep: deep sleep available (mode %d, clean_ram %d, llc_ctl %d)\n",
+		mode, clean_ram, llc_ctl);
 	return 0;
 }
 late_initcall(exynos9820_sleep_init);

@@ -40,6 +40,8 @@ static inline struct regmap *exynos_get_pmu_regmap_by_phandle(struct device_node
 #ifdef CONFIG_EXYNOS9820_SLEEP
 u32 exynos9820_sleep_release_pads(u32 mask);
 bool exynos9820_pcie_consume_perst(void);
+void exynos9820_pcie_request_wl_reset(void);
+void exynos9820_sleep_defer_ms(unsigned int ms);
 #else
 static inline u32 exynos9820_sleep_release_pads(u32 mask)
 {
@@ -48,6 +50,12 @@ static inline u32 exynos9820_sleep_release_pads(u32 mask)
 static inline bool exynos9820_pcie_consume_perst(void)
 {
 	return false;
+}
+static inline void exynos9820_pcie_request_wl_reset(void)
+{
+}
+static inline void exynos9820_sleep_defer_ms(unsigned int ms)
+{
 }
 #endif
 

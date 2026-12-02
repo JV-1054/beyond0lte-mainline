@@ -70,5 +70,6 @@ struct device;
 struct acpm_handle *devm_acpm_get_by_node(struct device *dev,
 					  struct device_node *np);
 struct acpm_handle *devm_acpm_get_by_phandle(struct device *dev);
+int exynos_acpm_sci_cmd(unsigned int chan_id, u32 cmd0, u32 *resp);
 
 #endif /* __EXYNOS_ACPM_PROTOCOL_H */

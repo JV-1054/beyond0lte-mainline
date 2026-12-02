@@ -384,7 +384,7 @@ static void exynos_eint_update_flt_reg(void __iomem *reg, int cnt, int con)
 	val = readl(reg);
 	for (i = 0; i < cnt; i++) {
 		shift = i * EXYNOS_FLTCON_LEN;
-		val &= ~(EXYNOS_FLTCON_DIGITAL << shift);
+		val &= ~(0xffu << shift);
 		val |= con << shift;
 	}
 	writel(val, reg);

@@ -439,7 +439,7 @@ static int exynos_pcie_host_init(struct dw_pcie_rp *pp)
 	if (ep->is_exynos9820) {
 		u32 val;
 
-		/* Power on BCM4375 WLAN chip via WL_REG_ON (fresh power-cycle on boot and after SYS_SLEEP) */
+		/* Power on BCM4375 via WL_REG_ON (fresh power-cycle on boot and after SYS_SLEEP) */
 		if (ep->wl_reg_on_gpio) {
 			gpiod_set_value_cansleep(ep->wl_reg_on_gpio, 1);
 			msleep(ep->suspended ? 150 : 250);
@@ -704,12 +704,19 @@ static int exynos9820_pcie_link_resume(struct exynos_pcie *ep)
 }
 
 static atomic_t exynos9820_pcie_perst_flag = ATOMIC_INIT(0);
+static atomic_t exynos9820_pcie_wl_reset_req = ATOMIC_INIT(0);
 
 bool exynos9820_pcie_consume_perst(void)
 {
 	return atomic_xchg(&exynos9820_pcie_perst_flag, 0) != 0;
 }
 EXPORT_SYMBOL_GPL(exynos9820_pcie_consume_perst);
+
+void exynos9820_pcie_request_wl_reset(void)
+{
+	atomic_set(&exynos9820_pcie_wl_reset_req, 1);
+}
+EXPORT_SYMBOL_GPL(exynos9820_pcie_request_wl_reset);
 
 static int exynos_pcie_suspend_noirq(struct device *dev)
 {
@@ -724,8 +731,9 @@ static int exynos_pcie_suspend_noirq(struct device *dev)
 		    !pm_suspend_via_firmware())
 			return 0;
 
-		v = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_EN_PULSE);
-		exynos_pcie_writel(pci->elbi_base, v & ~IRQ_LINK_DOWN, PCIE_IRQ_EN_PULSE);
+		/* Mask all ELBI pulse IRQs (including MSI) before L2/PERST# */
+		exynos_pcie_writel(pci->elbi_base, 0, PCIE_IRQ_EN_PULSE);
+		exynos_pcie_clear_irq_pulse(ep);
 
 		if (exynos_pcie_link_up(pci)) {
 			exynos_pcie_writel(pci->elbi_base, 1, PCIE_APP_REQ_EXIT_L1);
@@ -745,9 +753,9 @@ static int exynos_pcie_suspend_noirq(struct device *dev)
 		}
 
 		/* Stop LTSSM, assert PERST# (active-high GPIO: 0 = asserted), and power off WL_REG_ON */
-		exynos_pcie_writel(pci->elbi_base, 0, PCIE_APP_LTSSM_ENABLE);
 		if (ep->perst_gpio)
 			gpiod_set_value_cansleep(ep->perst_gpio, 0);
+		exynos_pcie_writel(pci->elbi_base, 0, PCIE_APP_LTSSM_ENABLE);
 		if (ep->wl_reg_on_gpio)
 			gpiod_set_value_cansleep(ep->wl_reg_on_gpio, 0);
 

@@ -699,6 +699,26 @@ static const struct acpm_ops exynos_acpm_driver_ops = {
 	},
 };
 
+static struct acpm_handle *acpm_global_handle;
+
+int exynos_acpm_sci_cmd(unsigned int chan_id, u32 cmd0, u32 *resp)
+{
+	struct acpm_xfer xfer = {0};
+	u32 cmd[4] = { cmd0, 0, 0, 0 };
+	int ret;
+
+	if (!acpm_global_handle)
+		return -ENODEV;
+
+	acpm_set_xfer(&xfer, cmd, ARRAY_SIZE(cmd), chan_id, true);
+	ret = acpm_do_xfer(acpm_global_handle, &xfer);
+	if (!ret && resp)
+		*resp = cmd[1];
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(exynos_acpm_sci_cmd);
+
 static int acpm_probe(struct platform_device *pdev)
 {
 	const struct acpm_match_data *match_data;
@@ -740,6 +760,7 @@ static int acpm_probe(struct platform_device *pdev)
 		return ret;
 
 	acpm->handle.ops = &exynos_acpm_driver_ops;
+	acpm_global_handle = &acpm->handle;
 
 	platform_set_drvdata(pdev, acpm);
 
