@@ -230,6 +230,10 @@ struct V4L2DecoderComp {
         close_v4l2();
     }
 
+    void signal_worker() {
+        cv.notify_all();
+    }
+
     void init_ports() {
         memset(port_def, 0, sizeof(port_def));
         for (int p = 0; p < 2; ++p) {
@@ -280,7 +284,7 @@ struct V4L2DecoderComp {
         {
             std::lock_guard<std::mutex> g(lock);
             stop_worker = true;
-            cv.notify_all();
+            signal_worker();
         }
         if (worker.joinable()) worker.join();
     }
@@ -480,9 +484,16 @@ struct V4L2DecoderComp {
         req.count = cap_count;
         req.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
         req.memory = V4L2_MEMORY_MMAP;
+#ifndef V4L2_MEMORY_FLAG_NON_COHERENT
+#define V4L2_MEMORY_FLAG_NON_COHERENT (1 << 0)
+#endif
+        req.flags = V4L2_MEMORY_FLAG_NON_COHERENT;
         if (ioctl(fd, VIDIOC_REQBUFS, &req) < 0 || req.count == 0) {
-            ALOGE("VIDIOC_REQBUFS(CAPTURE %u) failed: %s", cap_count, strerror(errno));
-            return false;
+            req.flags = 0;
+            if (ioctl(fd, VIDIOC_REQBUFS, &req) < 0 || req.count == 0) {
+                ALOGE("VIDIOC_REQBUFS(CAPTURE %u) failed: %s", cap_count, strerror(errno));
+                return false;
+            }
         }
 
         v4l2_cap_bufs.resize(req.count);
@@ -663,6 +674,11 @@ struct V4L2DecoderComp {
                     if (ioctl(fd, VIDIOC_QBUF, &buf) == 0) v4l2_cap_bufs[i].queued = true;
                 }
                 ioctl(fd, VIDIOC_STREAMON, &t);
+                if (eos_sent || eos_delivered) {
+                    struct v4l2_decoder_cmd dcmd{};
+                    dcmd.cmd = V4L2_DEC_CMD_START;
+                    ioctl(fd, VIDIOC_DECODER_CMD, &dcmd);
+                }
             }
             eos_delivered = false;
             lock.unlock();
@@ -967,7 +983,7 @@ struct V4L2DecoderComp {
                         uint8_t *base = (uint8_t *)mapped;
                         uint8_t *dst_y = base + hnd->offsets[0];
                         uint32_t y_rs = hnd->strides[0];
-                        if (sy_stride == y_rs && c_left == 0 && c_top == 0 && cw == y_rs) {
+                        if (sy_stride == y_rs && c_left == 0 && c_top == 0) {
                             memcpy(dst_y, src_y, (size_t)y_rs * ch);
                         } else {
                             for (uint32_t row = 0; row < ch; ++row) {
@@ -981,7 +997,7 @@ struct V4L2DecoderComp {
                         uint8_t *dst_uv = base + hnd->offsets[1];
                         uint32_t uv_rs = hnd->strides[1];
                         if (hnd->num_planes >= 2 && hnd->offsets[1] + (size_t)uv_rs * uv_h <= map_len) {
-                            if (suv_stride == uv_rs && c_left == 0 && c_top == 0 && cw == uv_rs) {
+                            if (suv_stride == uv_rs && c_left == 0 && c_top == 0) {
                                 memcpy(dst_uv, src_uv, (size_t)uv_rs * uv_h);
                             } else {
                                 for (uint32_t row = 0; row < uv_h; ++row) {
@@ -1052,15 +1068,17 @@ struct V4L2DecoderComp {
                     }
                 }
 
-                // Re-queue CAPTURE buffer immediately
-                struct v4l2_plane qplanes[2]{};
-                struct v4l2_buffer qbuf{};
-                qbuf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
-                qbuf.memory = V4L2_MEMORY_MMAP;
-                qbuf.index = idx;
-                qbuf.length = 2;
-                qbuf.m.planes = qplanes;
-                if (ioctl(fd, VIDIOC_QBUF, &qbuf) == 0) v4l2_cap_bufs[idx].queued = true;
+                // Re-queue CAPTURE buffer immediately (re-check stream after unlocked copy)
+                if (fd >= 0 && cap_stream_on && idx < v4l2_cap_bufs.size()) {
+                    struct v4l2_plane qplanes[2]{};
+                    struct v4l2_buffer qbuf{};
+                    qbuf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
+                    qbuf.memory = V4L2_MEMORY_MMAP;
+                    qbuf.index = idx;
+                    qbuf.length = 2;
+                    qbuf.m.planes = qplanes;
+                    if (ioctl(fd, VIDIOC_QBUF, &qbuf) == 0) v4l2_cap_bufs[idx].queued = true;
+                }
 
                 lock.unlock();
                 if (cb.FillBufferDone) cb.FillBufferDone(&omx, app_data, oh);
@@ -1090,13 +1108,14 @@ struct V4L2DecoderComp {
 
             if (fd >= 0 && state == OMX_StateExecuting) {
                 int pfd = fd;
-                short events = POLLIN | POLLPRI;
+                short events = POLLPRI;
+                if (cap_stream_on && !out_queue.empty() && !waiting_port_reconfig) events |= POLLIN;
                 if (!in_queue.empty()) events |= POLLOUT;
                 ul.unlock();
                 struct pollfd fds{};
                 fds.fd = pfd;
                 fds.events = events;
-                poll(&fds, 1, 10);
+                poll(&fds, 1, 2);
                 ul.lock();
             } else {
                 cv.wait_for(ul, std::chrono::milliseconds(20));
@@ -1123,7 +1142,7 @@ static OMX_ERRORTYPE comp_SendCommand(
     auto *c = (V4L2DecoderComp *)((OMX_COMPONENTTYPE *)hComp)->pComponentPrivate;
     std::lock_guard<std::mutex> g(c->lock);
     c->cmd_queue.push_back({cmd, param});
-    c->cv.notify_all();
+    c->signal_worker();
     return OMX_ErrorNone;
 }
 
@@ -1414,7 +1433,7 @@ static OMX_ERRORTYPE comp_EmptyThisBuffer(OMX_HANDLETYPE hComp, OMX_BUFFERHEADER
     auto *c = (V4L2DecoderComp *)((OMX_COMPONENTTYPE *)hComp)->pComponentPrivate;
     std::lock_guard<std::mutex> g(c->lock);
     c->in_queue.push_back(hdr);
-    c->cv.notify_all();
+    c->signal_worker();
     return OMX_ErrorNone;
 }
 
@@ -1425,7 +1444,7 @@ static OMX_ERRORTYPE comp_FillThisBuffer(OMX_HANDLETYPE hComp, OMX_BUFFERHEADERT
         c->waiting_port_reconfig = false;
     }
     c->out_queue.push_back(hdr);
-    c->cv.notify_all();
+    c->signal_worker();
     return OMX_ErrorNone;
 }
 
