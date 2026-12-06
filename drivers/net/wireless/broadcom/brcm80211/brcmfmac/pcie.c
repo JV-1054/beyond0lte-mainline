@@ -1053,6 +1053,38 @@ static void brcmf_pcie_intr_enable(struct brcmf_pciedev_info *devinfo)
 			       devinfo->reginfo->int_fn0);
 }
 
+void brcmf_pcie_kick_on_timeout(struct device *dev)
+{
+	struct brcmf_bus *bus = dev_get_drvdata(dev);
+	struct brcmf_pciedev_info *devinfo;
+	struct brcmf_pcie_ringbuf *ctrl;
+	u32 mbint, mbmask;
+	u16 rptr = 0, wptr = 0;
+
+	if (!bus || !bus->bus_priv.pcie)
+		return;
+	devinfo = bus->bus_priv.pcie->devinfo;
+	if (!devinfo || devinfo->state != BRCMFMAC_PCIE_STATE_UP || brcmf_pcie_gone(devinfo))
+		return;
+
+	brcmf_pcie_select_core(devinfo, BCMA_CORE_PCIE2);
+	mbint = brcmf_pcie_read_reg32(devinfo, devinfo->reginfo->mailboxint);
+	mbmask = brcmf_pcie_read_reg32(devinfo, devinfo->reginfo->mailboxmask);
+	ctrl = devinfo->shared.commonrings[BRCMF_H2D_MSGRING_CONTROL_SUBMIT];
+	if (ctrl) {
+		rptr = devinfo->read_ptr(devinfo, ctrl->r_idx_addr);
+		wptr = ctrl->commonring.w_ptr;
+	}
+	dev_warn_ratelimited(dev, "dcmd timeout: mbint=0x%08x mbmask=0x%08x ctrl r=%u w=%u\n",
+			     mbint, mbmask, rptr, wptr);
+	brcmf_pcie_bus_console_read(devinfo, true);
+	if (mbint && mbint != 0xffffffff) {
+		brcmf_pcie_write_reg32(devinfo, devinfo->reginfo->mailboxint, mbint);
+		brcmf_proto_msgbuf_rx_trigger(dev);
+		brcmf_pcie_intr_enable(devinfo);
+	}
+}
+
 static void brcmf_pcie_hostready(struct brcmf_pciedev_info *devinfo)
 {
 	if (devinfo->shared.flags & BRCMF_PCIE_SHARED_HOSTRDY_DB1)
@@ -2988,6 +3020,7 @@ static int brcmf_pcie_pm_enter_D3(struct device *dev)
 	if (!devinfo->mbdata_completed) {
 		/* the link went while it waited or firmware wedged: let SYS_SLEEP power-cycle WL_REG_ON */
 		brcmf_err(bus, "Timeout on response for entering D3 substate; continuing suspend for clean reset\n");
+		exynos9820_pcie_request_wl_reset();
 		devinfo->state = BRCMFMAC_PCIE_STATE_DOWN;
 		brcmf_pcie_intr_disable(devinfo);
 		if (devinfo->irq_allocated && !devinfo->irq_disabled) {
@@ -3041,6 +3074,7 @@ static bool brcmf_pcie_alive_after_perst(struct brcmf_pciedev_info *devinfo)
 static void brcmf_pcie_restore_bars(struct pci_dev *pdev)
 {
 	u32 bar0 = 0;
+	u16 cmd = 0;
 
 	pci_set_power_state(pdev, PCI_D0);
 	pci_read_config_dword(pdev, PCI_BASE_ADDRESS_0, &bar0);
@@ -3057,6 +3091,13 @@ static void brcmf_pcie_restore_bars(struct pci_dev *pdev)
 		pci_write_config_dword(pdev, PCI_BASE_ADDRESS_3,
 				       (u32)(pci_resource_start(pdev, 2) >> 32));
 	}
+	pci_read_config_word(pdev, PCI_COMMAND, &cmd);
+	if ((cmd & (PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER)) !=
+	    (PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER)) {
+		pci_write_config_word(pdev, PCI_COMMAND,
+				      cmd | PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER);
+	}
+	pci_restore_msi_state(pdev);
 }
 
 static int brcmf_pcie_pm_leave_D3(struct device *dev)
@@ -3093,11 +3134,8 @@ static int brcmf_pcie_pm_leave_D3(struct device *dev)
 
 	did_perst = exynos9820_pcie_consume_perst();
 
-	if (did_perst) {
-		dev_info(&devinfo->pdev->dev,
-			 "leave_D3: SYS_SLEEP power-cycled BCM4375, reprobing cleanly\n");
-		goto cleanup;
-	}
+	if (did_perst)
+		brcmf_pcie_restore_bars(devinfo->pdev);
 
 	if (brcmf_pcie_gone(devinfo))
 		return 0;
@@ -3133,13 +3171,20 @@ static int brcmf_pcie_pm_leave_D3(struct device *dev)
 
 	/* Check if device is still up and running, if so warm-resume without firmware reload */
 	{
+		struct brcmf_pcie_ringbuf *ctrl =
+			devinfo->shared.commonrings[BRCMF_H2D_MSGRING_CONTROL_SUBMIT];
+		u16 wptr, rptr;
+		int wait_ms;
+
 		brcmf_dbg(PCIE, "Try to wakeup device....\n");
 		/* a ring's doorbell only rings while the bus is up */
 		devinfo->state = BRCMFMAC_PCIE_STATE_UP;
-		if (brcmf_pcie_send_mb_data(devinfo, BRCMF_H2D_HOST_D0_INFORM))
+		if (brcmf_pcie_send_mb_data(devinfo, BRCMF_H2D_HOST_D0_INFORM)) {
+			dev_warn(&devinfo->pdev->dev,
+				 "leave_D3: D0_INFORM failed (perst=%d), falling back to reprobe\n",
+				 did_perst);
 			goto cleanup;
-		dev_info(&devinfo->pdev->dev,
-			 "leave_D3: warm resume OK (perst=%d)\n", did_perst);
+		}
 		brcmf_pcie_select_core(devinfo, BCMA_CORE_PCIE2);
 		brcmf_pcie_hostready(devinfo);
 		brcmf_bus_change_state(bus, BRCMF_BUS_UP);
@@ -3147,6 +3192,25 @@ static int brcmf_pcie_pm_leave_D3(struct device *dev)
 		if (devinfo->irq_allocated && devinfo->irq_disabled) {
 			devinfo->irq_disabled = false;
 			enable_irq(devinfo->pdev->irq);
+		}
+		if (did_perst && ctrl) {
+			wptr = ctrl->commonring.w_ptr;
+			rptr = devinfo->read_ptr(devinfo, ctrl->r_idx_addr);
+			for (wait_ms = 0; rptr != wptr && wait_ms < 250; wait_ms += 5) {
+				msleep(5);
+				rptr = devinfo->read_ptr(devinfo, ctrl->r_idx_addr);
+			}
+			dev_info(&devinfo->pdev->dev,
+				 "leave_D3: warm resume (perst=1, ctrl r=%u w=%u after %dms)\n",
+				 rptr, wptr, wait_ms);
+			if (rptr != wptr) {
+				brcmf_pcie_bus_console_read(devinfo, true);
+				exynos9820_pcie_request_wl_reset();
+				goto cleanup;
+			}
+		} else {
+			dev_info(&devinfo->pdev->dev,
+				 "leave_D3: warm resume OK (perst=%d)\n", did_perst);
 		}
 		brcmf_pcie_fwcon_timer(devinfo, true);
 		return 0;

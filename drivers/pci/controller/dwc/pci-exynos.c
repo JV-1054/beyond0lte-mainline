@@ -77,6 +77,7 @@ struct exynos_pcie {
 	struct regulator_bulk_data	supplies[2];
 	bool				is_exynos9820;
 	bool				suspended;
+	bool				wl_powered_off;
 	void __iomem			*phy_base;
 	void __iomem			*pcs_base;
 	void __iomem			*sysreg_base;
@@ -439,10 +440,14 @@ static int exynos_pcie_host_init(struct dw_pcie_rp *pp)
 	if (ep->is_exynos9820) {
 		u32 val;
 
-		/* Power on BCM4375 via WL_REG_ON (fresh power-cycle on boot and after SYS_SLEEP) */
-		if (ep->wl_reg_on_gpio) {
+		/*
+		 * Power on BCM4375 via WL_REG_ON on cold boot or after an explicit
+		 * power-off; during warm resume WL_REG_ON stayed high across SYS_SLEEP.
+		 */
+		if (ep->wl_reg_on_gpio && (!ep->suspended || ep->wl_powered_off)) {
 			gpiod_set_value_cansleep(ep->wl_reg_on_gpio, 1);
 			msleep(ep->suspended ? 150 : 250);
+			ep->wl_powered_off = false;
 		}
 
 		/* Release PMU PCIe0 PHY isolation (0x071C) */
@@ -687,6 +692,10 @@ static int pad_bit = 15;
 module_param(pad_bit, int, 0644);
 MODULE_PARM_DESC(pad_bit, "TOP_OUT bit (10..19) of the FSYS1 pads' retention, -1: find it");
 
+static bool warm_resume = true;
+module_param(warm_resume, bool, 0644);
+MODULE_PARM_DESC(warm_resume, "Keep BCM4375 WL_REG_ON high across SYS_SLEEP for warm resume");
+
 static int exynos9820_pcie_link_resume(struct exynos_pcie *ep)
 {
 	struct dw_pcie *pci = &ep->pci;
@@ -752,12 +761,22 @@ static int exynos_pcie_suspend_noirq(struct device *dev)
 				dev_warn(dev, "no L2/L3 Ready, ltssm %02x\n", v & LTSSM_MASK);
 		}
 
-		/* Stop LTSSM, assert PERST# (active-high GPIO: 0 = asserted), and power off WL_REG_ON */
+		/*
+		 * Stop LTSSM and assert PERST# (active-high GPIO: 0 = asserted).
+		 * Keep WL_REG_ON high for BCM4375 warm resume unless disabled or
+		 * brcmfmac requested a clean power-cycle after an error.
+		 */
 		if (ep->perst_gpio)
 			gpiod_set_value_cansleep(ep->perst_gpio, 0);
 		exynos_pcie_writel(pci->elbi_base, 0, PCIE_APP_LTSSM_ENABLE);
-		if (ep->wl_reg_on_gpio)
-			gpiod_set_value_cansleep(ep->wl_reg_on_gpio, 0);
+		{
+			bool do_wl_reset = atomic_xchg(&exynos9820_pcie_wl_reset_req, 0) != 0;
+
+			if (ep->wl_reg_on_gpio && (!READ_ONCE(warm_resume) || do_wl_reset)) {
+				gpiod_set_value_cansleep(ep->wl_reg_on_gpio, 0);
+				ep->wl_powered_off = true;
+			}
+		}
 
 		exynos9820_pcie_phy_pwrdn(ep);
 		/* Isolate PHY again, as the bootloader leaves it */

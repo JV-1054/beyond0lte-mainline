@@ -23,6 +23,7 @@
 #include "commonring.h"
 #include "flowring.h"
 #include "bus.h"
+#include "pcie.h"
 #include "tracepoint.h"
 #include "fwil.h"
 
@@ -561,6 +562,7 @@ static int brcmf_msgbuf_query_dcmd(struct brcmf_pub *drvr, int ifidx,
 	timeout = brcmf_msgbuf_ioctl_resp_wait(msgbuf);
 	if (!timeout) {
 		bphy_err(drvr, "Timeout on response for query command\n");
+		brcmf_pcie_kick_on_timeout(drvr->bus_if->dev);
 		return -EIO;
 	}
 
