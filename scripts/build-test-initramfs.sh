@@ -555,6 +555,7 @@ while true; do
     {
       echo "--- status ---"
       echo "CMD: $(cat /proc/cmdline 2>/dev/null)"
+      echo "UP: $(cat /proc/uptime 2>/dev/null)"
       echo "MODES: $(cat "$MODES" 2>/dev/null || echo '(absent)')"
       echo "RBM: $(ls -R /sys/class/reboot-mode 2>/dev/null | tr '\n' ' ')"
       echo "DM: $(dmesg 2>/dev/null | grep -i -E 'reboot-mode|reboot mode|syscon' | tail -n 3 | tr '\n' '|')"

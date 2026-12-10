@@ -367,12 +367,17 @@ hand-off that was armed and then failed, with no reason. The helper now
 prints the errno on the console and leaves a non-zero exit code, and the
 init script reports it as `HANDOFF_FAILED rc=<n>`.
 
-#### It works
+#### What the host sees at each stage
 
-With the corrected magic, the handset boots the test image, runs the
-console for about two and a half minutes, and then puts itself into the
-download port on its own. On the host the hand-off is visible as the
-download device coming back:
+The three states of the handset are told apart by what appears on the
+USB bus:
+
+| The host sees | What it means |
+| --- | --- |
+| `SAMSUNG Mobile USB Modem` on a COM port | the phone is in the download port |
+| `SAMSUNG Android ADB Interface` | a rooted Android is running, `adb` works |
+| `VID_04E8&PID_6860`, two COM ports | the mainline kernel's CDC-ACM gadget |
+| nothing at all | the mainline kernel is running, and the gadget is not |
 
 ```sh
 Get-CimInstance Win32_SerialPort | Select-Object DeviceID,Name
@@ -381,16 +386,12 @@ Get-CimInstance Win32_SerialPort | Select-Object DeviceID,Name
 #   COM5     SAMSUNG Mobile USB Modem
 ```
 
-`SAMSUNG Mobile USB Modem` on a COM port is the download port; a running
-Android shows an ADB interface instead, and the mainline kernel shows
-nothing at all, because it has no USB gadget. So the three states are
-told apart by what appears on the USB bus.
-
-There is a second, faster way into the download port when a stock
-Android is running: `adb shell reboot download` reaches the same
-bootloader decision without any of this machinery, and it is a good way
-to prove that the hardware and the bootloader do what the device tree
-says they do.
+There is a faster way into the download port when a rooted Android is
+running: `adb shell reboot download` reaches the same bootloader
+decision without any of this machinery, and it is a good way to prove
+that the hardware and the bootloader do what the device tree says they
+do. Once the gadget works, `reboot download` from the USB shell does
+the same thing, so the loop needs no hands at all.
 
 ## 7. Rollback
 
