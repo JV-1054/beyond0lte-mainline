@@ -541,6 +541,14 @@ while true; do
       echo "MODES: $(cat "$MODES" 2>/dev/null || echo '(absent)')"
       echo "RBM: $(ls /sys/class/reboot-mode 2>/dev/null | tr '\n' ' ')"
       echo "DM: $(dmesg 2>/dev/null | grep -i -E 'reboot-mode|reboot mode|syscon' | tail -n 3 | tr '\n' '|')"
+      # The ramoops survives a warm reset, so after the second boot the
+      # previous boot's kernel log is here. It is the only record of
+      # what the drivers said before the reset.
+      for f in /sys/fs/pstore/*; do
+        [ -f "$f" ] || continue
+        echo "--- pstore $(basename "$f") ---"
+        tail -n 40 "$f" 2>/dev/null
+      done
     } > "$OUT" 2>/dev/null
   fi
   [ -n "$LOG" ] && sync
