@@ -308,7 +308,12 @@ $result = $null
 $seen = ''
 while ((Get-Date) -lt $deadline) {
     Start-Sleep -Seconds 2
-    $cur = [OdinUI]::T($log)
+    # WM_GETTEXT, not GetWindowText: the latter returns "" for a control
+    # owned by another process, so the log read back as empty and the
+    # "All threads completed" line was never seen -- the flash had
+    # actually succeeded, but the driver sat there until its timeout and
+    # then reported TIMEOUT.
+    $cur = [OdinUI]::GetText($log)
     if ($cur -ne $seen) {
         $seen = $cur
         foreach ($line in ($cur -split "`r?`n")) {
@@ -319,7 +324,13 @@ while ((Get-Date) -lt $deadline) {
         }
     }
     if ($cur -match 'All threads completed') {
-        $result = if ($cur -match 'FAIL') { 'FAIL' } else { 'PASS' }
+        # Odin's summary line carries the real verdict:
+        #   <OSM> All threads completed. (succeed 1 / failed 0)
+        # Matching the word FAIL on the whole log instead is wrong twice
+        # over: -match is case-insensitive in PowerShell, so "failed 0"
+        # matched it and a successful flash was reported as FAIL.
+        if ($cur -match 'succeed\s+1\s*/\s*failed\s+0') { $result = 'PASS' }
+        else { $result = 'FAIL' }
         break
     }
 }

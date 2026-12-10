@@ -111,7 +111,10 @@ offset `0x080c` in the PMU system controller) with the four magics the
 bootloader understands: `mode-download`, `mode-charging`, `mode-recovery`
 and `mode-bootloader`. `CONFIG_SYSCON_REBOOT_MODE=y` is in the base
 configuration, and the driver publishes the modes it found at
-`/sys/class/reboot-mode/syscon-reboot-mode/modes`.
+`/sys/class/reboot-mode/syscon-reboot-mode/reboot_modes`. The attribute
+is called `reboot_modes`, not `modes` — see
+`Documentation/ABI/testing/sysfs-class-reboot-mode-reboot_modes` — and
+the class device is named after the driver.
 
 The register is written by the reboot notifier, so a running kernel can
 hand the phone over:
@@ -125,6 +128,61 @@ The command string is looked up in the device tree, no sysfs write is
 needed, and no human has to hold a key combination. A warm reboot keeps
 the ramoops rings alive, so this is also the way to collect the previous
 boot's console log without power cycling the handset.
+
+#### The reboot magics are not what they look like
+
+`reboot download` from a shell does not work: BusyBox's `reboot` applet
+calls `reboot(RB_AUTOBOOT)`, which reaches `kernel_restart()` with no
+command string at all, so the notifier looks for "normal" and writes
+nothing. Only `LINUX_REBOOT_CMD_RESTART2` carries a string, so the
+hand-off uses `scripts/reboot-cmd`, a freestanding helper that raises
+that one syscall.
+
+The helper has to get the magics right, and the second one is not
+symmetric with the first:
+
+```c
+#define LINUX_REBOOT_MAGIC1  0xfee1dead    /* 4294961197 */
+#define LINUX_REBOOT_MAGIC2  672274793     /* 0x28121969  */
+```
+
+`include/uapi/linux/reboot.h` gives `LINUX_REBOOT_MAGIC2` as `672274793`.
+Passing `0xfee1dead` for it — the obvious guess, since that is what
+magic1 is — makes the kernel return `-EINVAL` before it ever looks at
+the command string, so the reboot never happens. The kernel accepts
+`LINUX_REBOOT_MAGIC2` plus the three architecture variants
+`MAGIC2A`/`MAGIC2B`/`MAGIC2C` and nothing else.
+
+A refused syscall is invisible if the helper does not say so: the old
+helper swallowed the return value and exited, so the console showed a
+hand-off that was armed and then failed, with no reason. The helper now
+prints the errno on the console and leaves a non-zero exit code, and the
+init script reports it as `HANDOFF_FAILED rc=<n>`.
+
+#### It works
+
+With the corrected magic, the handset boots the test image, runs the
+console for about two and a half minutes, and then puts itself into the
+download port on its own. On the host the hand-off is visible as the
+download device coming back:
+
+```sh
+Get-CimInstance Win32_SerialPort | Select-Object DeviceID,Name
+#   DeviceID Name
+#   -------- ----
+#   COM5     SAMSUNG Mobile USB Modem
+```
+
+`SAMSUNG Mobile USB Modem` on a COM port is the download port; a running
+Android shows an ADB interface instead, and the mainline kernel shows
+nothing at all, because it has no USB gadget. So the three states are
+told apart by what appears on the USB bus.
+
+There is a second, faster way into the download port when a stock
+Android is running: `adb shell reboot download` reaches the same
+bootloader decision without any of this machinery, and it is a good way
+to prove that the hardware and the bootloader do what the device tree
+says they do.
 
 ## 7. Rollback
 

@@ -19,6 +19,26 @@
  * initialise. The process never returns; the kernel restarts the system
  * from inside the call.
  *
+ * The magics matter. The kernel checks them before it looks at anything
+ * else (kernel/reboot.c, SYSCALL_DEFINE4(reboot)):
+ *
+ *     if (magic1 != LINUX_REBOOT_MAGIC1 ||
+ *             (magic2 != LINUX_REBOOT_MAGIC2 && ... MAGIC2A/B/C))
+ *             return -EINVAL;
+ *
+ * LINUX_REBOOT_MAGIC1 is 0xfee1dead, and it is tempting to use the same
+ * value for magic2. That is wrong: include/uapi/linux/reboot.h gives
+ * LINUX_REBOOT_MAGIC2 as 672274793 (0x28121969), and the kernel accepts
+ * only that value plus the three architecture variants MAGIC2A/B/C.
+ * Passing 0xfee1dead as magic2 makes the syscall return -EINVAL, the
+ * reboot never happens, and the phone sits in the console forever
+ * waiting for a hand-off that was never going to arrive.
+ *
+ * When the syscall does return, it returned an error, and the negated
+ * errno is the only clue there is. So the helper says what happened on
+ * the console and leaves a non-zero exit code behind for the init
+ * script to report.
+ *
  * Build (static, freestanding, no sysroot needed):
  *   clang --target=aarch64-linux-gnu -nostdlib -static -O2 -o reboot-cmd reboot-cmd.c
  */
@@ -40,14 +60,43 @@ static long do_syscall(long nr, long a1, long a2, long a3, long a4)
 	return x0;
 }
 
+#define NR_write			64
+#define NR_exit_group			94
 #define NR_reboot			142
 #define LINUX_REBOOT_MAGIC1		0xfee1dead
-#define LINUX_REBOOT_MAGIC2		0xfee1dead
+#define LINUX_REBOOT_MAGIC2		672274793
 #define LINUX_REBOOT_CMD_RESTART2	0xa1b2c3d4
+
+static void say(const char *s)
+{
+	long n = 0;
+
+	while (s[n])
+		n++;
+	do_syscall(NR_write, 1, (long)s, n, 0);
+}
+
+static void say_num(long v)
+{
+	char buf[24];
+	int i = 23;
+
+	buf[i] = '\0';
+	if (v == 0) {
+		buf[--i] = '0';
+	} else {
+		while (v > 0 && i > 0) {
+			buf[--i] = (char)('0' + (v % 10));
+			v /= 10;
+		}
+	}
+	say(&buf[i]);
+}
 
 void _start(void)
 {
 	static const char cmd[] = "download";
+	long ret;
 
 	/*
 	 * reboot(LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
@@ -56,12 +105,22 @@ void _start(void)
 	 * The kernel copies the string into its own buffer and hands it to
 	 * the reboot notifiers, which is what the reboot-mode driver reads.
 	 */
-	do_syscall(NR_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
-		   LINUX_REBOOT_CMD_RESTART2, (long)cmd);
+	ret = do_syscall(NR_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
+			 LINUX_REBOOT_CMD_RESTART2, (long)cmd);
 
-	/* The syscall does not return. If it somehow did, stay out of the
-	 * way rather than exiting into nobody. */
+	/*
+	 * The syscall does not return on success: the kernel restarts the
+	 * system from inside the call. Reaching this point means it failed,
+	 * and the return value is the negated errno (-EINVAL for a bad
+	 * magic, -EPERM for a missing CAP_SYS_BOOT).
+	 */
+	say("reboot-cmd: reboot() failed, errno=");
+	say_num(-ret);
+	say("\n");
+
+	/* Leave a non-zero exit code so the caller can tell. */
+	do_syscall(NR_exit_group, 1, 0, 0, 0);
 	for (;;) {
-		do_syscall(93, 0, 0, 0, 0); /* exit */
+		do_syscall(NR_exit_group, 1, 0, 0, 0);
 	}
 }
