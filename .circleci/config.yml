@@ -19,7 +19,7 @@ jobs:
             set -euo pipefail
             sudo apt-get update
             sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-              bc bison flex libelf-dev libssl-dev lld-18 llvm-18 perl
+              bc bison clang-18 flex libelf-dev libssl-dev lld-18 llvm-18 perl
 
             make O="$PWD/out" ARCH=arm64 LLVM=-18 \
               exynos9820-beyond2lte-android_defconfig
