@@ -69,6 +69,16 @@ jobs:
             grep -aFq 'beyond0lte' out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
             grep -aFq 'pause_on_oops=1' out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
             grep -aFq 'loglevel=7' out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+            # Framebuffer geometry must match what uniLoader programs
+            # into the DECON (1080 wide, 2280 tall). A landscape
+            # declaration scrambles the picture: the kernel walks the
+            # buffer with the wrong stride.
+            grep -Fq 'width = <1080>;' \
+              arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+            grep -Fq 'height = <2280>;' \
+              arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+            grep -Fq 'stride = <(1080 * 4)>;' \
+              arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
 
             mkdir -p artifacts
             cp out/.config artifacts/kernel.config

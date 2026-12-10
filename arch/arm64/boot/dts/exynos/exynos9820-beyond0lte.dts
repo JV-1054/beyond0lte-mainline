@@ -41,9 +41,14 @@
 		framebuffer0: framebuffer@ca000000 {
 			compatible = "simple-framebuffer";
 			reg = <0x0 0xca000000 (2280 * 1080 * 4)>;
-			width = <2280>;
-			height = <1080>;
-			stride = <(2280 * 4)>;
+			/* Portrait, like the S10/S10+ tree and like uniLoader,
+			 * which programs the DECON scanout as 1080 wide and
+			 * 2280 tall for this panel. A landscape declaration
+			 * here makes the kernel walk the buffer with the
+			 * wrong stride: the picture is scrambled. */
+			width = <1080>;
+			height = <2280>;
+			stride = <(1080 * 4)>;
 			/* Hardware FB is XRGB8888; declare a8b8g8r8 so simpledrm's
 			 * xrgb8888_to_abgr8888 blit swaps Android's RGBA R<->B channels. */
 			format = "a8b8g8r8";
