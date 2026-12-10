@@ -19,11 +19,15 @@
 	 * fragmented by firmware carveouts (camera, modem, EL2). */
 	memory@80000000 {
 		device_type = "memory";
-		reg = <0x0 0x80000000 0x0 0x3ab00000>,	/* 933 MB */
-		      <0x0 0xc0000000 0x0 0x20000000>,	/* 512 MB */
-		      <0x0 0xe1900000 0x0 0x1e700000>,	/* 487 MB */
-		      <0x8 0x80000000 0x0 0x80000000>,	/* 2 GB */
-		      <0x9 0x00000000 0x0 0x80000000>;	/* 2 GB */
+		/* The root declares #address-cells = <2> and #size-cells = <1>,
+		 * so every reg entry is three cells: address high, address
+		 * low, size. Four cells here would make the kernel read the
+		 * size as zero and come up with no memory at all. */
+		reg = <0x0 0x80000000 0x3ab00000>,	/* 933 MB */
+		      <0x0 0xc0000000 0x20000000>,	/* 512 MB */
+		      <0x0 0xe1900000 0x1e700000>,	/* 487 MB */
+		      <0x8 0x80000000 0x80000000>,	/* 2 GB */
+		      <0x9 0x00000000 0x80000000>;	/* 2 GB */
 	};
 
 	chosen {
@@ -71,24 +75,24 @@
 
 		/* Stock: el2_earlymem 0x97e000000 + 0x2000000 */
 		el2_earlymem@97e000000 {
-			reg = <0x9 0x7e000000 0x0 0x2000000>;
+			reg = <0x9 0x7e000000 0x2000000>;
 			no-map;
 		};
 
 		/* Stock ION camera heaps inside low System RAM. */
 		camera_contig@98200000 {
-			reg = <0x0 0x98200000 0x0 0xe00000>;
+			reg = <0x0 0x98200000 0xe00000>;
 			no-map;
 		};
 
 		camera@99000000 {
-			reg = <0x0 0x99000000 0x0 0xe400000>;
+			reg = <0x0 0x99000000 0xe400000>;
 			no-map;
 		};
 
 		/* Firmware rdx bootdev log region in the first high bank. */
 		sec_rdx_bootdev@880000000 {
-			reg = <0x8 0x80000000 0x0 0xad00000>;
+			reg = <0x8 0x80000000 0xad00000>;
 			no-map;
 		};
 

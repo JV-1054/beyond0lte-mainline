@@ -474,10 +474,17 @@ if (defined $dtb_blob) {
             warnf('dwmmc2 SD host node absent (pre-V5 image?)');
         }
 
-        # The S10e fingerprint sensor (EGIS ET523) is a later task; the
-        # base tree carries the S10+ QBT2000 driver instead.
+        # The S10e sensor hub sits on the same SPI port as on the S10,
+        # but the board's routing is not proven, and a wrong pin
+        # assignment is worse than no node at all for a bring-up boot.
+        # The driver stays enabled in the configuration; the node is a
+        # follow-up.
         my ($shub_path) = grep { m{/sensorhub\@0\z} } sort keys %$nodes;
-        check(defined $shub_path, 'BCM4775 sensorhub DT node present', $shub_path // 'missing');
+        if (defined $shub_path) {
+            check(1, 'BCM4775 sensorhub DT node present', $shub_path);
+        } else {
+            warnf('BCM4775 sensorhub DT node absent', 'driver enabled, no device to bind to');
+        }
 
         # --- /chosen bootargs ---
         my $bootargs = "";
@@ -555,15 +562,15 @@ if (defined $dtb_blob) {
             return scalar(grep { $_->[0] == $base && $_->[1] == $base + $size } @mem_ranges);
         };
         $mem_total += $_->[1] - $_->[0] for @mem_ranges;
-        check($mem_total == 0x179500000,
-              'DT memory totals 6 GB (0x179500000, stock S10e layout)', hex64($mem_total));
+        check($mem_total == 0x179200000,
+              'DT memory totals 6 GB (0x179200000, harvest-derived S10e layout)', hex64($mem_total));
         check($has_bank->(0x80000000, 0x3ab00000) == 1, 'memory bank 0x80000000 + 933 MB',
               hex64($mem_total));
         check($has_bank->(0xc0000000, 0x20000000) == 1, 'memory bank 0xc0000000 + 512 MB');
         check($has_bank->(0xe1900000, 0x1e700000) == 1, 'memory bank 0xe1900000 + 487 MB');
         check($has_bank->(0x880000000, 0x80000000) == 1, 'memory bank 0x880000000 + 2 GB (high)');
         check($has_bank->(0x900000000, 0x80000000) == 1, 'memory bank 0x900000000 + 2 GB (high)');
-        check(!grep { $_->[0] == 0x100000000 } @mem_ranges,
+        check(!(grep { $_->[0] == 0x100000000 } @mem_ranges),
               'no phantom 0x100000000 bank (S10+ layout regression trap)');
         for my $need (['camera_contig@98200000', 0x98200000, 0xe00000],
                       ['camera@99000000',         0x99000000, 0xe400000],
