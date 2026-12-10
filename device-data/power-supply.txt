@@ -1,0 +1,12 @@
+total 0
+drwxr-xr-x  2 root root 0 2026-12-09 15:45 .
+drwxr-xr-x 92 root root 0 2026-12-09 15:45 ..
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 ac -> ../../devices/platform/battery/power_supply/ac
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 battery -> ../../devices/platform/battery/power_supply/battery
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 max77705-charger -> ../../devices/platform/15d60000.hsi2c/i2c-13/13-0066/max77705-charger/power_supply/max77705-charger
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 max77705-fuelgauge -> ../../devices/platform/15d60000.hsi2c/i2c-13/13-0066/max77705-fuelgauge/power_supply/max77705-fuelgauge
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 mfc-charger -> ../../devices/platform/15d70000.hsi2c/i2c-14/14-003b/power_supply/mfc-charger
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 otg -> ../../devices/platform/15d60000.hsi2c/i2c-13/13-0066/max77705-charger/power_supply/otg
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 ps -> ../../devices/platform/battery/power_supply/ps
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 usb -> ../../devices/platform/battery/power_supply/usb
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 wireless -> ../../devices/platform/battery/power_supply/wireless

@@ -1,0 +1,603 @@
+SM-G970F (beyond0lte) extended probe inventory over ADB (read-only).
+Captured after fresh-boot dmesg harvest; serial-bearing fields redacted.
+
+== IIO devices: id name driver ==
+iio:device0 15c40000.adc
+iio:device1 accelerometer_sensor
+iio:device10 light_flicker_sensor
+iio:device11 proximity_sensor
+iio:device12 proximity_alert_sensor
+iio:device13 proximity_raw
+iio:device14 rotation_vector_sensor
+iio:device15 game_rotation_vector
+iio:device16 sig_motion_sensor
+iio:device17 step_det_sensor
+iio:device18 step_cnt_sensor
+iio:device19 tilt_detector
+iio:device2 geomagnetic_sensor
+iio:device20 pickup_gesture
+iio:device21 scontext_iio
+iio:device22 light_cct_sensor
+iio:device23 thermistor_sensor
+iio:device24 proximity_pocket
+iio:device25 uncal_accel_sensor
+iio:device26 meta_event
+iio:device27 wake_up_motion
+iio:device28 move_detector
+iio:device29 call_gesture
+iio:device3 uncal_geomagnetic_sensor
+iio:device30 uncal_light_sensor
+iio:device31 pocket_mode
+iio:device32 led_cover_event
+iio:device33 autorotation
+iio:device34 sarbackoffmotion
+iio:device4 gyro_sensor
+iio:device5 uncal_gyro_sensor
+iio:device6 interrupt_gyro_sensor
+iio:device7 pressure_sensor
+iio:device8 light_sensor
+iio:device9 light_ir_sensor
+
+== I2C devices: bus-addr name driver ==
+0-0010 exynos5-fimc-is-cis
+../../../../../bus/i2c/drivers/S5K2L4
+1-002d exynos5-fimc-is-cis
+../../../../../bus/i2c/drivers/S5K3P9
+1-0051 rear2-eeprom-i2c
+../../../../../bus/i2c/drivers/fimc_is_eeprom_i2c
+10-0040 cs35l40
+../../../../../bus/i2c/drivers/cs35l41
+10-0041 cs35l40
+../../../../../bus/i2c/drivers/cs35l41
+11-0056 s2mpb03pmic
+../../../../../bus/i2c/drivers/s2mpb03-regulator
+12-0060 s2dos05pmic
+../../../../../bus/i2c/drivers/s2dos05-regulator
+13-0025 dummy
+../../../../../bus/i2c/drivers/dummy
+13-0036 dummy
+../../../../../bus/i2c/drivers/dummy
+13-0062 dummy
+../../../../../bus/i2c/drivers/dummy
+13-0066 max77705
+../../../../../bus/i2c/drivers/max77705
+13-0069 dummy
+../../../../../bus/i2c/drivers/dummy
+14-003b mfc-charger
+../../../../../bus/i2c/drivers/mfc-charger
+15-0000 s2mps19mfd
+../../../../../bus/i2c/drivers/s2mps19
+15-0001 dummy
+../../../../../bus/i2c/drivers/dummy
+15-0002 dummy
+../../../../../bus/i2c/drivers/dummy
+15-000f dummy
+../../../../../bus/i2c/drivers/dummy
+16-0000 s2mps20mfd
+../../../../../bus/i2c/drivers/s2mps20
+16-0001 dummy
+../../../../../bus/i2c/drivers/dummy
+16-000f dummy
+../../../../../bus/i2c/drivers/dummy
+2-0010 exynos5-fimc-is-cis
+../../../../../bus/i2c/drivers/S5K3J1
+3-000c exynos5-fimc-is-act
+../../../../../bus/i2c/drivers/AK737X
+3-0050 rear-eeprom-i2c
+../../../../../bus/i2c/drivers/fimc_is_eeprom_i2c
+4-0048 sec_ts
+../../../../../bus/i2c/drivers/sec_ts
+5-0028 sx9330
+../../../../../bus/i2c/drivers/SX9330
+6-0027 sec-nfc
+../../../../../bus/i2c/drivers/sec-nfc
+6-0029 tcs3407
+../../../../../bus/i2c/drivers/tcs3407
+7-000c exynos5-fimc-is-act
+../../../../../bus/i2c/drivers/AK737X
+7-0051 front-eeprom-i2c
+../../../../../bus/i2c/drivers/fimc_is_eeprom_i2c
+8-0059 s2mpb02mfd
+../../../../../bus/i2c/drivers/s2mpb02
+9-0051 exynos5-fimc-is-ois
+../../../../../bus/i2c/drivers/MCU_STM32
+
+== Input devices (Name: /phys handler summary) ==
+
+== SPI17.0 (Egis) driver/modalias ==
+../../../../../../bus/spi/drivers/brcm gps spi
+spi:BCM4773
+
+== /dev/bbd* sensor-hub nodes ==
+crw-rw---- 1 system system 235,   2 2026-12-08 15:35 /dev/bbd_control
+crw-rw---- 1 system system 235,   3 2026-12-08 15:35 /dev/bbd_patch
+crw-rw---- 1 system system 235,   1 2026-12-08 15:35 /dev/bbd_sensor
+crw-rw---- 1 system system 235,   4 2026-12-08 15:35 /dev/bbd_urgent_patch
+
+== Power supplies ==
+ac Mains
+battery Battery
+max77705-charger Unknown
+max77705-fuelgauge Unknown
+mfc-charger Unknown
+otg OTG
+ps POWER_SHARING
+usb USB
+wireless Wireless
+
+== DRM connectors (status) ==
+/sys/class/drm/card*/status
+
+== UFS device (sda) vendor/model/rev ==
+
+== Network interfaces ==
+dummy0
+ip6_vti0
+ip6tnl0
+ip_vti0
+lo
+mcps0
+p2p0
+rmnet0
+rmnet1
+rmnet2
+rmnet3
+rmnet4
+rmnet5
+rmnet6
+rmnet7
+sit0
+umts_dm0
+wlan0
+wlan1
+
+== LEDs / vibrator ==
+
+== SPI devices: modalias + driver ==
+spi1.0 spi:et5xx
+../../../../../../bus/spi/drivers/egis_fingerprint
+spi17.0 spi:BCM4773
+../../../../../../bus/spi/drivers/brcm gps spi
+spi2.0 spi:cs47l93
+../../../../../../bus/spi/drivers/madera
+spi7.0 spi:ese_p3
+../../../../../../bus/spi/drivers/p3
+
+== DT spi controllers and children ==
+==/sys/firmware/devicetree/base/spi@10450000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+dma-mode
+dma-names
+dmas
+etspi-spi@0
+interrupts
+linux,phandle
+name
+phandle
+reg
+samsung,spi-fifosize
+secure-mode
+status
+==/sys/firmware/devicetree/base/spi@10470000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+cs47l93@0
+dma-names
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@10490000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+dma-names
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@104B0000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+dma-names
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@104D0000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+dma-names
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@104F0000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+dma-names
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@10520000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@10540000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@10560000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@10580000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@10850000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+dma-names
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@108A0000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+dma-names
+ese_spi@0
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-1
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@108C0000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+dma-names
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@108E0000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+dma-names
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@10900000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+dma-names
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@10920000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+dma-names
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@10940000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@10970000
+#address-cells
+#size-cells
+BCM4773@0
+clock-names
+clocks
+compatible
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@10990000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@15D00000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@15D20000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@15D40000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+==/sys/firmware/devicetree/base/spi@15D60000
+#address-cells
+#size-cells
+clock-names
+clocks
+compatible
+interrupts
+linux,phandle
+name
+phandle
+pinctrl-0
+pinctrl-names
+reg
+samsung,spi-fifosize
+status
+swap-mode
+
+== etspi-spi@0 props ==
+etspi,et5xx 
+ 00 00 00 00
+
+== Input devices (root) ==
+I: Bus=0000 Vendor=0000 Product=0000 Version=0000
+N: Name="meta_event"
+I: Bus=0019 Vendor=0001 Product=0001 Version=0100
+N: Name="gpio_keys"
+I: Bus=0018 Vendor=0000 Product=0000 Version=0000
+N: Name="sec_touchscreen"
+I: Bus=0018 Vendor=0000 Product=0000 Version=0000
+N: Name="sec_touchproximity"
+I: Bus=0018 Vendor=0000 Product=0000 Version=0000
+N: Name="grip_sensor"
+I: Bus=0018 Vendor=0000 Product=0000 Version=0000
+N: Name="grip_notifier"
+I: Bus=0000 Vendor=0000 Product=0000 Version=0000
+N: Name="ssp_context"
+I: Bus=0018 Vendor=0000 Product=0000 Version=0000
+N: Name="als_rear"
+I: Bus=0000 Vendor=0000 Product=0000 Version=0000
+N: Name="Headset"
+I: Bus=0000 Vendor=0000 Product=0000 Version=0000
+N: Name="hall"
+I: Bus=0000 Vendor=0000 Product=0000 Version=0000
+N: Name="certify_hall"
+I: Bus=0006 Vendor=0000 Product=0000 Version=0000
+N: Name="uinput-sec-fp"
+
+== DRM class ==
+/sys/class/drm/card*/status
+
+== UFS sda (root) ==
+SAMSUNG 
+KLUDG4U1EA-B0C1 
+0002
+== LEDs (root) ==
+leds-sec1
+torch-sec1
+
+== SPI bus map (stock 4.14 DT addresses vs 7.2 patch targets) ==
+spi@10450000 etspi-spi@0 (etspi,et5xx) sysfs spi1.0 egis_fingerprint -> 7.2 patch creates spi1@10450000. MATCH.
+spi@10970000 BCM4773@0 sysfs spi17.0 brcm gps spi -> same node carries all ssp-* hub GPIOs (ssp-host-req/mcu-req/mcu-resp/shub-int): combo GNSS+hub chip. 7.2 sensorhub@0 on &spi17 (0x10970000). MATCH (bus); 4773 label vs 4775 silicon as documented.
+spi@10470000 cs47l93@0 sysfs spi2.0 madera (audio codec). spi@108A0000 ese_spi@0 sysfs spi7.0 ese_p3 (secure element).
+abc_hub DT node is a container (bootc/cond only); hub data path is SSPBBD over the combo chip SPI @ 12 MHz.
+
+== Notes ==
+/sys/class/drm does not exist on the vendor kernel (Samsung display sysfs instead); connector probe not applicable.
+Touchscreen: sec_ts (i2c 4-0048), input name sec_touchscreen. Fingerprint userspace input: uinput-sec-fp.
+Cameras: S5K2L4 (0-0010), S5K3P9 (1-002d), S5K3J1 (2-0010), AK737X AF x2, STM32 OIS. Ambient light on AP: tcs3407 (6-0029) in addition to hub light_sensor.

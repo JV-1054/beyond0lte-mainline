@@ -1,0 +1,7 @@
+BIG
+MID
+LITTLE
+G3D
+ISP
+ac
+battery

@@ -5,65 +5,48 @@
 <h1 align="center">Mainline Linux 7.2 — Galaxy S10e</h1>
 
 <p align="center">
-  Linux 7.2-rc2 for the Samsung Galaxy S10e (<code>SM-G970F</code> / <code>beyond0lte</code>)<br>
-  Exynos 9820 bring-up: device tree, configuration, boot image, gated in CI.
-</p>
-
-<p align="center">
-  <a href="https://app.circleci.com/pipelines/github/JV-1054/beyond0lte-mainline"><img src="https://circleci.com/gh/JV-1054/beyond0lte-mainline.svg?style=shield" alt="CircleCI"></a>
-  <img src="https://img.shields.io/badge/linux-7.2--rc2-0078D6?style=flat-square&logo=linux&logoColor=white" alt="Linux 7.2-rc2">
+  Linux 7.2-rc2 for the Samsung Galaxy S10e.<br>
+  One tree: kernel, device tree, configuration, boot image.
 </p>
 
 > [!WARNING]
-> **Bring-up kernel — this has never run on the handset.**
-> Every line below that claims a working subsystem was checked on a real
-> aarch64 kernel under QEMU or at build time. Nothing was verified on the
-> device, because nothing was flashed. Read [Status](#status) before you
-> touch hardware, and keep a stock boot image at hand for the rollback.
+> **Bring-up kernel. It has never run on the handset.**
+> Every claim below was checked at build time or on a real aarch64 kernel
+> under QEMU. Nothing was verified on the device, because nothing was
+> flashed. Read [Status](#status) first, and keep the known-good boot
+> image within reach for the rollback.
 
 ## Status
 
 | Area | State |
 | --- | --- |
-| CI pipeline | Operational — config gate, QEMU boot gate, kernel build, package assembly |
+| CI pipeline | Operational — configuration gate, QEMU boot gate, kernel build, package assembly |
 | Kernel tree | Verified at build time — release string, configuration assertions, DTB markers |
-| `/init` bring-up logic | Verified on a real aarch64 kernel under QEMU, reaching the `ALIVE` heartbeat |
+| Bring-up `/init` | Verified on a real aarch64 kernel under QEMU, reaching the `ALIVE` heartbeat |
 | Device boot | **Not validated** — no flash has been performed |
-| Rollback image | Stock boot image kept outside this tree, hash-pinned and Download-Mode tested |
+| Rollback image | The handset's own boot image, hash-pinned and checked against the device |
 | Flashable package | None yet — CI publishes raw build outputs for bring-up testing |
 
-A green pipeline proves the sources, device tree, configuration and packaging
-agree with each other. It says nothing about hardware support.
-
-## Highlights
-
-- **Right memory map.** Five DRAM banks, straight from the stock handover
-  device tree — including the high banks at `0x880000000`, where the obvious
-  guess is wrong.
-- **Bring-up logic under test.** The `/init` that mounts the root, pets the
-  watchdogs and survives a panic is booted under QEMU on every push, not
-  eyeballed on the phone.
-- **Reproducible artifacts.** One commit in, one `boot.img` out, with
-  checksums and an image verifier that re-parses the result the way the
-  bootloader will.
+A green pipeline proves the sources, the device tree, the configuration and
+the packaging agree with each other. It says nothing about the hardware.
 
 ## Overview
 
-This repository is the kernel tree. It is upstream Linux 7.2-rc2 plus the
-Exynos 9820 bring-up work of
+This repository is the kernel tree: upstream Linux 7.2-rc2 plus the Exynos
+9820 bring-up work of
 [`Redminote11tech/exynos9820-mainline-android`](https://github.com/Redminote11tech/exynos9820-mainline-android),
-used as it stands — the S10e gets its own device tree, its own configuration
-fragment and its own boot image, and none of the S10+ bring-up was rewritten
-for it.
+used as it stands. The S10e gets its own device tree, its own configuration
+fragment and its own boot image; none of the S10+ bring-up was rewritten for
+it.
 
-Everything lives in one tree, so the kernel, the device tree and the packaged
-image can never drift apart: every push rebuilds and re-verifies all three.
+Kernel source, device tree, configuration and CI live in one tree, so they
+cannot drift apart: every push rebuilds and re-verifies all of them.
 
 ## Kernel
 
 | | |
 | --- | --- |
-| Device | Samsung Galaxy S10e (`SM-G970F`, `beyond0lte`) |
+| Device | Galaxy S10e (`SM-G970F`, `beyond0lte`) |
 | SoC | Exynos 9820, arm64 |
 | Release | `7.2.0-rc2-beyond0lte-mainline-s10e` |
 | Base config | `exynos9820-beyond2lte-android_defconfig` + `arch/arm64/configs/beyond0lte-android.fragment` |
@@ -75,14 +58,16 @@ asserted configuration option moves.
 
 ## Device facts
 
-Read off the handset — stock handover device tree, stock kernel log, boot
-memory map — not guessed. The bank layout below is the single most common
-way to brick this device.
+Read off the handset — handover device tree, vendor kernel log, boot memory
+map — not guessed. The sources are in [`device-data/`](device-data/), and the
+first attempt's failure modes are in
+[`docs/history/`](docs/history/).
 
 | Fact | Value |
 | --- | --- |
 | DRAM | 6 GB in **five** banks: `0x80000000+0x3ab00000`, `0xc0000000+0x20000000`, `0xe1900000+0x1e700000`, `0x880000000+2 GB`, `0x900000000+2 GB` |
-| Panel | 2280x1080 (`s6e3ha9`); stock dmesg reports `xres 1080 yres 2280` |
+| High banks | At `0x880000000`, **not** `0x100000000` — a phantom bank there is an instant boot failure |
+| Panel | 2280x1080 (`s6e3ha9`); the vendor kernel reports `xres 1080 yres 2280` |
 | Framebuffer | `0xca000000`, carveout and DECON IOMMU mapping sized for the S10e panel |
 | Carveouts | EL2 early memory `0x97e000000`, camera ION heaps `0x98200000` / `0x99000000`, firmware rdx bootdev `0x880000000+0xad00000` |
 | Ramoops | `0xeb308000`, three 16 KiB rings, compression off — a panic survives to the next boot |
@@ -137,10 +122,6 @@ unchanged.
 | `kernel.config` | Resolved kernel configuration |
 | `modules.tar.xz` | Loadable kernel modules |
 
-> [!NOTE]
-> A checksum proves a file survived the trip. It does not prove the kernel
-> boots.
-
 ## Repository layout
 
 | Path | Contents |
@@ -150,10 +131,14 @@ unchanged.
 | `arch/arm64/configs/beyond0lte-android.fragment` | Configuration fragment |
 | `scripts/build-test-initramfs.sh` | Test initramfs builder (bring-up `/init`) |
 | `scripts/package-boot-img.py` | `boot.img` assembler (uniLoader payload plus S10e header) |
-| `scripts/package-odin.sh` | Odin BOOT package writer (tar plus md5 trailer) |
+| `scripts/package-odin.pl` | Odin flash-archive writer |
 | `scripts/verify-boot-img.pl` | Host-side S-Boot/uniLoader image simulator |
 | `scripts/check-s10e-config.sh` | Configuration gate, shared by both CI jobs |
 | `scripts/check-dts-structure.pl` | Device tree structure checker |
+| `device-data/` | The device harvest: command line, memory map, kernel log, device tree, probes |
+| `docs/bringup.md` | Flash procedure, expected boot markers, evidence readback, rollback |
+| `docs/history/` | The first attempt: what failed, why, and the patches that went with it |
+| `spec-card.html` | One-page device and project summary |
 | `assets/icon.svg` | Project icon |
 
 ## Attribution
@@ -177,4 +162,4 @@ the patch headers and the pinned upstreams.
 
 Samsung Galaxy S10e, SM-G970F, beyond0lte, Exynos 9820, mainline Linux,
 7.2-rc2, device tree, boot.img, uniLoader, Odin, KernelSU, pstore, ramoops,
-simple-framebuffer, DECON, microSD, sensor hub, BCM4775, bring-up.
+simple-framebuffer, DECON, sensor hub, BCM4775, bring-up.

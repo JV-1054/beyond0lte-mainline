@@ -1,0 +1,135 @@
+# Bring-up
+
+How to take the built image from this repository onto the handset, and how
+to get evidence back out of it. Nothing here has been done on the device
+yet — this is the procedure, not a report.
+
+## 1. Get the artifacts
+
+A green `build-beyond0lte` job publishes `Image`, the device tree blob,
+`beyond0lte-test-initramfs.cpio.gz`, `boot.img`, `kernel.config`,
+`modules.tar.xz` and `SHA256SUMS`. Verify them before anything else:
+
+```sh
+sha256sum -c SHA256SUMS
+```
+
+Then check the boot image the way the bootloader will read it:
+
+```sh
+perl scripts/verify-boot-img.pl boot.img --artifacts .
+```
+
+It re-parses the image as S-Boot and uniLoader will: the boot header, the
+uniLoader entry point, the kernel image header and banner, the embedded
+device tree, the memory map against the device tree's memory and reserved
+regions, and the initramfs. A failure here is a build failure; do not
+flash it.
+
+## 2. Build the flash archive
+
+Odin v3.14.4 rejects the usual `tar` and `tar.md5` that tools produce:
+it reports `md5 error! Binary is invalid` for archives with a trailing md5
+or with GNU tar's 10240-byte block padding, which are legal tar files. It
+accepts one layout only: 512-byte headers, data padded to 512, exactly
+1024 bytes of zero terminator, and no trailer.
+
+```sh
+perl scripts/package-odin.pl --out boot.tar boot.img
+```
+
+The script writes that layout, verifies the terminator and prints the md5
+of the archive body. Check it yourself; the checksum in the file name is
+not in the file.
+
+## 3. Put the phone in download mode
+
+```sh
+adb reboot download
+```
+
+Odin shows the port as `0:[COMx]`. Do not flash from ordinary Android
+mode; Odin will refuse and the phone will not be in the right state.
+
+## 4. Flash
+
+In Odin: `AP` → select `boot.tar` → tick `Auto Reboot` → `Start`. Odin
+reports `PASS` and the phone reboots into the flashed image.
+
+One member only: `boot.img`. The device tree and the initramfs live
+inside that image, so the other partitions are not touched and the
+rollback image stays valid.
+
+## 5. What the boot should look like
+
+The test initramfs prints markers through the console and through
+`/dev/kmsg`, where the kernel log ring picks them up:
+
+| Marker | Meaning |
+| --- | --- |
+| `ICDBG3: INIT ENTERED` | PID 1 is running; mount and console setup worked |
+| `WDLOG: petting loop running` | The watchdog is being fed, so the SoC will not reset |
+| `WDLOG: missing` | The watchdog device was not found — the petter is not effective |
+| `MARKER: INIT_COMPLETE` | The bring-up steps finished |
+| `ALIVE 1` | The heartbeat loop; the kernel is up and staying up |
+
+`ALIVE 1` is the one that matters. Anything less means the boot stopped
+before the initramfs settled.
+
+The screen shows the console (`console=tty0`, simple-framebuffer), and
+`pause_on_oops=1` freezes the first oops on the screen instead of letting
+the watchdog reset the SoC, so a photo of the screen is worth more than
+a guess.
+
+## 6. Reading the evidence back
+
+The kernel keeps the last boot in DRAM: three 16 KiB ramoops rings for
+the console, for pmsg and for the dmesg, with compression off so the
+records stay readable.
+
+That memory does not survive a power cut. It does survive a reboot, which
+means the way to read it is: boot the test image, then reboot into a
+recovery that has `adb`, and read the rings from there:
+
+```sh
+adb shell 'ls -l /sys/fs/pstore/'
+adb shell 'cat /sys/fs/pstore/pmsg-ramoops-0'
+adb shell 'cat /sys/fs/pstore/console-ramoops-0'
+adb shell 'cat /sys/fs/pstore/dmesg-ramoops-0'
+```
+
+Do not hold the power button to restart the phone to get there: that is a
+power cut, and the records are gone with the DRAM. Use a warm reboot.
+
+## 7. Rollback
+
+If the test image does not come up, flash the known-good boot image back
+to the same AP slot. Its hash is pinned in
+[`device-data/boot-partition-sha.txt`](../device-data/boot-partition-sha.txt)
+and the partition images are listed in
+[`device-data/README.md`](../device-data/README.md); package it with the
+same script and flash it like any other AP archive.
+
+## Traps, from the first attempt
+
+The previous kernel series failed on the phone several times. Each cause is
+already handled in this tree, and each is worth remembering:
+
+- **`/dev/kmsg` does not exist until something mounts `devtmpfs`.** The
+  initramfs mounts `/proc` and `/dev` before it writes anything, and its
+  first line lands in `/dev/console` rather than in `/dev/kmsg`.
+- **`console=tty0` writes do not reach printk** when no framebuffer is
+  behind the VT. The bring-up code logs to both channels on purpose.
+- **`/dev/kmsg` rate-limits and rejects multi-line writes.** One marker
+  per write, no newlines inside.
+- **S-Boot arms a multistage cluster watchdog.** `s3c2410_wdt.tmr_atboot=0`
+  lets the mainline driver stop it, and the initramfs feeds it anyway.
+  Without a petter the SoC resets about half a minute into every boot,
+  which looks like a hang and is not one.
+- **The microSD host hangs during probe** on this board. The device tree
+  has no SD host node at all, so the driver never runs.
+- **DECON and fbcon are a bad combination during early boot.** The display
+  handover stays off for the first boot; the panel driver comes later.
+
+The full record of those attempts is in
+[`docs/history/first-attempt.md`](history/first-attempt.md).

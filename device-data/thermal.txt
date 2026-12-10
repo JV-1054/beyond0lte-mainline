@@ -1,0 +1,15 @@
+total 0
+drwxr-xr-x  2 root root 0 2026-12-09 15:45 .
+drwxr-xr-x 92 root root 0 2026-12-09 15:45 ..
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 cooling_device0 -> ../../devices/virtual/thermal/cooling_device0
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 cooling_device1 -> ../../devices/virtual/thermal/cooling_device1
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 cooling_device2 -> ../../devices/virtual/thermal/cooling_device2
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 cooling_device3 -> ../../devices/virtual/thermal/cooling_device3
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 cooling_device4 -> ../../devices/virtual/thermal/cooling_device4
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 thermal_zone0 -> ../../devices/virtual/thermal/thermal_zone0
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 thermal_zone1 -> ../../devices/virtual/thermal/thermal_zone1
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 thermal_zone2 -> ../../devices/virtual/thermal/thermal_zone2
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 thermal_zone3 -> ../../devices/virtual/thermal/thermal_zone3
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 thermal_zone4 -> ../../devices/virtual/thermal/thermal_zone4
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 thermal_zone5 -> ../../devices/virtual/thermal/thermal_zone5
+lrwxrwxrwx  1 root root 0 2026-12-09 15:45 thermal_zone6 -> ../../devices/virtual/thermal/thermal_zone6

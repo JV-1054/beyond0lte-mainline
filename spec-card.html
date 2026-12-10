@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mainline Linux 7.2 — Galaxy S10e spec card</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; padding:24px; background:#0b0e14; }
+  .card {
+    max-width:760px; margin:0 auto; border-radius:18px; overflow:hidden;
+    background: linear-gradient(160deg, #11161f 0%, #0b0e14 55%, #0d1117 100%);
+    border:1px solid #232a35; color:#e6edf3;
+    box-shadow: 0 18px 50px rgba(0,0,0,.45);
+  }
+  .head { padding:26px 28px 18px; border-bottom:1px solid #1c232e; }
+  .titlerow { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+  .headleft { display:flex; align-items:center; gap:14px; min-width:0; }
+  .title { font-size:30px; font-weight:800; letter-spacing:.5px; line-height:1.1; }
+  .title .accent { color:#f85149; }
+  .pill {
+    line-height:1.35; font-size:12px; font-weight:700; letter-spacing:1px;
+    color:#0b0e14; background:#f85149; border-radius:999px; padding:3px 12px; white-space:nowrap;
+  }
+  .sub { margin-top:8px; padding-left:54px; font-size:13.5px; color:#8b98a9; }
+  .specs { display:grid; grid-template-columns:1fr 1fr; padding:6px 0; }
+  .spec { padding:12px 28px; border-bottom:1px solid #161c25; }
+  .spec:nth-child(odd) { border-right:1px solid #161c25; }
+  .spec .k, .sect .k { font-size:11px; font-weight:700; letter-spacing:1.4px; color:#7d8aa0; text-transform:uppercase; }
+  .spec .v { margin-top:4px; font-size:15px; font-weight:600; color:#e6edf3; }
+  .spec .v small { color:#8b98a9; font-weight:500; }
+  .sect { padding:16px 28px 6px; }
+  .sect .hd { display:flex; align-items:center; gap:10px; margin-bottom:8px; }
+  .sect .hd .tag { font-size:10px; font-weight:700; letter-spacing:.8px; color:#7d8aa0; border:1px solid #2a333f; border-radius:4px; padding:1px 6px; }
+  .kv { display:flex; align-items:baseline; gap:10px; padding:6px 0; border-bottom:1px dashed #1a212c; font-size:13px; }
+  .kv:last-child { border-bottom:none; }
+  .kv .name { font-weight:700; min-width:172px; color:#dbe4ef; }
+  .kv .desc { color:#9fb0c3; }
+  .kv .desc b { color:#c9d4e3; font-weight:600; }
+  .new {
+    font-size:10px; font-weight:800; letter-spacing:.8px; color:#0b0e14; background:#3fb950;
+    border-radius:4px; padding:2px 7px; line-height:1.35; flex:none;
+  }
+  .warn {
+    margin:14px 28px 0; padding:10px 14px; border-radius:10px; font-size:12.5px; line-height:1.45;
+    background:rgba(248,81,73,.10); border:1px solid rgba(248,81,73,.35); color:#ffb4ae;
+  }
+  .foot {
+    display:flex; gap:22px; flex-wrap:wrap; padding:16px 28px 20px; margin-top:16px;
+    border-top:1px solid #1c232e; font-size:12.5px; color:#8b98a9;
+  }
+  .stat { display:flex; align-items:center; gap:7px; }
+  .stat svg { display:block; flex:none; }
+  .stat b { color:#c9d4e3; font-weight:700; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="head">
+      <div class="titlerow">
+        <div class="headleft">
+          <svg width="40" height="40" viewBox="0 0 64 64" style="flex:none" aria-hidden="true"><polygon points="36,4 16,34 28,34 24,60 48,28 35,28" fill="#ff0000"/></svg>
+          <div class="title">MAINLINE <span class="accent">LINUX 7.2</span></div>
+        </div>
+        <div class="pill">PRE-FIRST BOOT</div>
+      </div>
+      <div class="sub">Samsung Galaxy S10e · SM-G970F · beyond0lte · Exynos 9820</div>
+    </div>
+
+    <div class="specs">
+      <div class="spec"><div class="k">Display</div><div class="v">5.8″ Dynamic AMOLED <small>FHD+ 1080 × 2280</small></div></div>
+      <div class="spec"><div class="k">SoC</div><div class="v">Exynos 9820 <small>2×M4 2.73GHz · 2×A75 2.31GHz · 4×A55 1.9GHz · Mali-G76 MP12</small></div></div>
+      <div class="spec"><div class="k">Memory</div><div class="v">6 GB LPDDR4x <small>UFS KLUDG4U1EA-B0C1</small></div></div>
+      <div class="spec"><div class="k">Kernel</div><div class="v">Linux 7.2-rc2 <small>standalone tree · CI-built · S10e device tree</small></div></div>
+    </div>
+
+    <div class="sect">
+      <div class="hd"><span class="k">Hardware</span><span class="tag">PROBED ON-DEVICE</span></div>
+      <div class="kv"><span class="name">Storage / PMIC</span><span class="desc">UFS <b>KLUDG4U1EA-B0C1</b> · S2MPS PMICs · MAX77705</span></div>
+      <div class="kv"><span class="name">Audio</span><span class="desc"><b>CS35L41 ×2</b> codecs · DSP firmware .wmfw</span></div>
+      <div class="kv"><span class="name">Wireless</span><span class="desc"><b>BCM4375</b> · bcmdhd FW b1 · NFC sec-nfc</span></div>
+      <div class="kv"><span class="name">Fingerprint</span><span class="desc"><b>Egis ET523</b> · SPI · fps_etspi · uinput-sec-fp</span></div>
+      <div class="kv"><span class="name">Sensor hub</span><span class="desc"><b>BCM4775</b> GNSS/hub · SPI · SSPBBD</span></div>
+      <div class="kv"><span class="name">Cameras</span><span class="desc">S5K2L4 + S5K3P9 + S5K3J1 · AK737X AF · STM32 OIS</span></div>
+      <div class="kv"><span class="name">Touch &amp; sensing</span><span class="desc">sec_ts · SX9330 · TCS3407 · <b>35 IIO channels</b></span></div>
+    </div>
+
+    <div class="sect">
+      <div class="hd"><span class="k">Kernel &amp; Boot</span><span class="tag">CI-ASSERTED</span></div>
+      <div class="kv"><span class="name">Tree</span><span class="desc">Linux 7.2-rc2 + Exynos 9820 mainline Android base · release <b>7.2.0-rc2-beyond0lte-mainline-s10e</b></span></div>
+      <div class="kv"><span class="name">Tuning</span><span class="desc">HZ_300 · Kyber I/O scheduler · schedutil default governor · hung-task timeout 60s</span></div>
+      <div class="kv"><span class="name">Test initramfs</span><span class="desc">busybox-static arm64 · modules · BCM4775 hub FW · pstore rings · watchdog petting</span></div>
+      <div class="kv"><span class="name">Modules</span><span class="desc">.ko.zst · kernel decompresses on load (MODULE_DECOMPRESS)</span></div>
+      <div class="kv"><span class="name">boot.img</span><span class="desc">uniLoader payload + S10e header · verified host-side by the S-Boot/uniLoader simulator before it leaves CI</span></div>
+      <div class="kv"><span class="name">Header</span><span class="desc">v1 · page 2048 · header 1648 B · hv1 · osv <b>0x200001ab</b> · cmdline androidboot.super_partition=system</span></div>
+      <div class="kv"><span class="name">Load map</span><span class="desc">kernel <b>0x10008000</b> · ramdisk <b>0x11000000</b> · tags <b>0x10000100</b></span></div>
+      <div class="kv"><span class="name">uniLoader map</span><span class="desc">TEXT <b>0x89000000</b> · ramdisk <b>0x84000000</b> · entry <b>0x90000000</b> · FB <b>0xca000000</b> · 1080×2280 simplefb</span></div>
+      <div class="kv"><span class="name">Partitions</span><span class="desc">boot <b>55 MiB</b> · dtb/dtbo 8 MiB · vbmeta 64 KiB · recovery 64.5 MiB · misc 1 MiB · param 8 MiB · assembled limit 55,574,528 B</span></div>
+    </div>
+
+    <div class="warn">⚠ Nothing from this tree has been flashed. The CI pipeline proves the sources, the device tree, the configuration and the packaging agree with each other; it proves nothing about the hardware. The previous kernel series reached the handset fifteen times and was rolled back every time — its failure modes are documented in docs/history/ and removed from this tree by construction.</div>
+
+    <div class="foot">
+      <span class="stat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#3fb950" stroke-width="2.4" stroke-linecap="round"><path d="M4 12l5 5L20 6"/></svg>Boot image <b>verified</b> — PIC header · memory map · FDT cells · initramfs exec checks</span>
+      <span class="stat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#58a6ff" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 21h16"/></svg>Rollback image <b>hash-pinned</b> · verified against the handset</span>
+      <span class="stat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#d29922" stroke-width="2.2" stroke-linecap="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Device <b>on LineageOS 16</b> · untouched by this tree</span>
+    </div>
+  </div>
+</body>
+</html>
