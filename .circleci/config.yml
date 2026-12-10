@@ -87,6 +87,7 @@ jobs:
               https://dl-cdn.alpinelinux.org/alpine/v3.22/main/aarch64/linux-virt-6.12.121-r0.apk
             tar -xzf alpine-virt/kernel.apk -C alpine-virt boot/vmlinuz-virt
             test -s alpine-virt/boot/vmlinuz-virt
+            echo "ZBOOT: extracting raw Image from zboot wrapper"
             ZBOOT=alpine-virt/boot/vmlinuz-virt
             test "$(head -c 8 "$ZBOOT" | tail -c 4)" = 'zimg'
             PLOFF=$(perl -e 'open F,"<",$ARGV[0]; binmode F; read F,$h,16; print unpack("V",substr($h,8,4))' "$ZBOOT")
@@ -96,6 +97,7 @@ jobs:
             gzip -dc zboot-payload.gz > qemu-Image 2>/dev/null || true
             test -s qemu-Image
             test "$(dd if=qemu-Image bs=1 skip=56 count=4 status=none)" = 'ARMd'
+            echo "ZBOOT: raw Image OK ($(stat -c %s qemu-Image) bytes)"
             # Static aarch64 busybox (same source as the device build).
             curl -fsSL --retry 3 -o alpine-bb/busybox.apk \
               https://dl-cdn.alpinelinux.org/alpine/v3.22/main/aarch64/busybox-static-1.37.0-r21.apk
@@ -116,13 +118,17 @@ jobs:
             # Boot and require the full diagnostic choreography on serial.
             # Keep the serial log as an artifact even on failure, and
             # report every assertion by name.
+            echo "BOOT: starting qemu (90 s budget)"
             timeout 90 qemu-system-aarch64 \
               -M virt -cpu cortex-a57 -m 1G -nographic \
               -kernel qemu-Image \
               -initrd qemu-initramfs.cpio.gz \
               -append 'console=ttyAMA0 loglevel=7 rdinit=/init' \
               > qemu-serial.log 2>&1 || true
-            test -s qemu-serial.log
+            echo "BOOT: qemu finished, log size $(stat -c %s qemu-serial.log 2>/dev/null || echo MISSING)"
+            test -s qemu-serial.log || { echo 'FAIL: qemu produced no serial output'; head -c 2000 qemu-serial.log 2>/dev/null; exit 1; }
+            echo "BOOT: serial log head:"
+            head -c 1200 qemu-serial.log
             mkdir -p artifacts
             cp qemu-initramfs.cpio.gz qemu-serial.log artifacts/
             fail=0
