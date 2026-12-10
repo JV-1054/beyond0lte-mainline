@@ -249,19 +249,35 @@ sync
 #
 # It takes three things, and all three have to be there:
 #   - the boot args ask for it: handoff=download
-#   - the kernel published the modes: /sys/class/reboot-mode/.../modes
+#   - the kernel published the modes: the reboot-mode sysfs file
 #   - the helper that can pass a command string: /bin/reboot-cmd
 # BusyBox's reboot cannot pass a command, which is why the helper
 # exists.
+#
+# The sysfs file is not called "modes". The driver registers the
+# attribute as "reboot_modes" (DEVICE_ATTR_RO(reboot_modes) in
+# drivers/power/reset/reboot-mode.c) inside a class device named after
+# the driver, so the path is:
+#     /sys/class/reboot-mode/syscon-reboot-mode/reboot_modes
+# Looking for ".../modes" finds nothing, and the hand-off never arms.
+MODES=
+for m in /sys/class/reboot-mode/*/reboot_modes \
+         /sys/class/reboot-mode/*/modes; do
+  if [ -r "$m" ]; then
+    MODES=$m
+    break
+  fi
+done
 HANDOFF=none
 if grep -qs 'handoff=download' /proc/cmdline 2>/dev/null; then
-  MODES=/sys/class/reboot-mode/syscon-reboot-mode/modes
-  if [ -r "$MODES" ] && grep -qw download "$MODES" 2>/dev/null; then
+  if [ -n "$MODES" ] && grep -qw download "$MODES" 2>/dev/null; then
     if [ -x /bin/reboot-cmd ]; then
       HANDOFF=download
     else
       echo "HANDOFF: reboot helper missing" > "$OUT" 2>/dev/null
     fi
+  elif [ -z "$MODES" ]; then
+    echo "HANDOFF: no reboot mode file published" > "$OUT" 2>/dev/null
   else
     echo "HANDOFF: reboot modes not published" > "$OUT" 2>/dev/null
   fi
