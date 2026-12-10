@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-2.0 OR BSD-3-Clause
+/*
+ * Samsung Galaxy S10e (beyond0lte/SM-G970F) device tree source
+ *
+ * Copyright (c) 2026 chiffathefox <chiffathefoxx@gmail.com>
+ */
+
+/dts-v1/;
+#include "exynos9820-common.dtsi"
+
+/ {
+	model = "Samsung Galaxy S10e (SM-G970F)";
+	compatible = "samsung,beyond0lte", "samsung,exynos9820";
+	chassis-type = "handset";
+
+	/* 6 GB DRAM: three 2 GB banks (stock S-Boot /memory layout,
+	 * SM-G970F 6 GB variant). */
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x0 0x80000000 0x80000000>,
+		      <0x0 0x880000000 0x80000000>,
+		      <0x0 0x900000000 0x80000000>;
+	};
+
+	chosen {
+		/* Android boot args. S-Boot normally supplies these; uniLoader
+		 * passes only our DTB, so they live here. hardware=exynos9820
+		 * matches the ROM's fstab.exynos9820 (Samsung platform name).
+		 *
+		 * Bring-up diagnostics: loglevel=7 so every /dev/kmsg write
+		 * from the test initramfs reaches the pstore console ring,
+		 * pause_on_oops=1 to freeze instead of reboot on oops, and
+		 * s3c2410_wdt.tmr_atboot=0 so the mainline driver stops the
+		 * S-Boot-armed cluster watchdog at probe. */
+		bootargs = "console=tty0 loglevel=7 printk.devkmsg=on androidboot.hardware=exynos9820 androidboot.super_partition=system androidboot.boot_devices=soc@0/13d60000.ufs androidboot.verifiedbootstate=orange androidboot.selinux=permissive androidboot.serialno=beyond0lte001 firmware_class.path=/vendor/firmware brcmfmac.roamoff=1 brcmfmac.host_wake=gpa0:7 pcie_aspm=off exynos9820_sleep.mode=3 pd_ignore_unused clk_ignore_unused pause_on_oops=1 s3c2410_wdt.tmr_atboot=0";
+
+		framebuffer0: framebuffer@ca000000 {
+			compatible = "simple-framebuffer";
+			reg = <0x0 0xca000000 (2280 * 1080 * 4)>;
+			width = <2280>;
+			height = <1080>;
+			stride = <(2280 * 4)>;
+			/* Hardware FB is XRGB8888; declare a8b8g8r8 so simpledrm's
+			 * xrgb8888_to_abgr8888 blit swaps Android's RGBA R<->B channels. */
+			format = "a8b8g8r8";
+			panel = <&panel>;
+
+			/* Dummy panel for simple-framebuffer dimension info */
+			panel: dummy-panel {
+				width-mm = <64>;
+				height-mm = <140>;
+			};
+		};
+	};
+};
+
+&battery {
+	compatible = "simple-battery";
+	constant-charge-current-max-microamp = <1500000>;
+	charge-full-design-microamp-hours = <3100000>;
+};

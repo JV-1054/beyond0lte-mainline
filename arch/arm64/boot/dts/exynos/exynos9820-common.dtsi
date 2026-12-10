@@ -118,7 +118,7 @@
 			reg = <0x0 0xeb308000 0x48000>;
 			record-size = <0x4000>;
 			pmsg-size = <0x4000>;
-			console-size = <0x40000>;
+			console-size = <0x4000>;
 			no-map;
 		};
 
