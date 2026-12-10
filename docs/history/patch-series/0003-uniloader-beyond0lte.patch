@@ -1,0 +1,98 @@
+diff --git a/board/Kconfig b/board/Kconfig
+index 2a79b10..36e2883 100644
+--- a/board/Kconfig
++++ b/board/Kconfig
+@@ -254,6 +254,13 @@ menu "Device Support"
+ 		help
+ 		   Say Y if you want to include support for Samsung Galaxy A71
+ 
++	config SAMSUNG_BEYOND0LTE
++		bool "Support for Samsung Galaxy S10e"
++		default n
++		depends on EXYNOS_9820
++		help
++		  Say Y if you want to include support for Samsung Galaxy S10e
++
+ 	config SAMSUNG_BEYOND1LTE
+ 		bool "Support for Samsung Galaxy S10"
+ 		default n
+diff --git a/board/Makefile b/board/Makefile
+index 7ebf957..819deb5 100644
+--- a/board/Makefile
++++ b/board/Makefile
+@@ -34,6 +34,7 @@ lib-$(CONFIG_SAMSUNG_A30) += samsung/board-a30.o
+ lib-$(CONFIG_SAMSUNG_A33X) += samsung/board-a33x.o
+ lib-$(CONFIG_SAMSUNG_A50) += samsung/board-a50.o
+ lib-$(CONFIG_SAMSUNG_A71) += samsung/board-a71.o
++lib-$(CONFIG_SAMSUNG_BEYOND0LTE) += samsung/board-beyond0lte.o
+ lib-$(CONFIG_SAMSUNG_BEYOND1LTE) += samsung/board-beyond1lte.o
+ lib-$(CONFIG_SAMSUNG_C1S) += samsung/board-c1s.o
+ lib-$(CONFIG_SAMSUNG_DREAMLTE) += samsung/board-dreamlte.o
+diff --git a/board/samsung/board-beyond0lte.c b/board/samsung/board-beyond0lte.c
+new file mode 100644
+index 0000000..27af20d
+--- /dev/null
++++ b/board/samsung/board-beyond0lte.c
+@@ -0,0 +1,44 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * Copyright (c) 2022, David Wronek <w.david0@protonmail.com>
++ * Copyright (c) 2024, Ivaylo Ivanov <ivo.ivanov.ivanov1@gmail.com>
++ * Copyright (c) 2026, faveoled <faveoled@yandex.com>
++ */
++
++#include <board.h>
++#include <util.h>
++#include <drivers/framework.h>
++#include <lib/simplefb.h>
++
++#define DECON_F_BASE		0x19030000
++#define HW_SW_TRIG_CONTROL	0x70
++
++// Early initialization
++int beyond0lte_init(void)
++{
++	/* Allow framebuffer to be written to */
++	*(int*) (DECON_F_BASE + HW_SW_TRIG_CONTROL) = 0x1281;
++	return 0;
++}
++
++static struct video_info beyond0lte_fb = {
++	.format = FB_FORMAT_ARGB8888,
++	.width = 1080,
++	.height = 2280,
++	.stride = 4,
++	.address = (void *)0xca000000
++};
++
++static const struct device beyond0lte_devices[] = {
++	{ "simplefb", &beyond0lte_fb, "fb" },
++};
++
++struct board_data board_ops = {
++	.name = "samsung-beyond0lte",
++	.ops = {
++		.early_init = beyond0lte_init,
++	},
++	.devices = beyond0lte_devices,
++	.num_devices = ARRAY_SIZE(beyond0lte_devices),
++	.quirks = 0
++};
+diff --git a/configs/beyond0lte_defconfig b/configs/beyond0lte_defconfig
+new file mode 100644
+index 0000000..8051a1a
+--- /dev/null
++++ b/configs/beyond0lte_defconfig
+@@ -0,0 +1,11 @@
++CONFIG_POSITION_INDEPENDENT=y
++CONFIG_SIMPLE_FB=y
++CONFIG_EXYNOS_9820=y
++CONFIG_SAMSUNG_BEYOND0LTE=y
++CONFIG_TEXT_BASE=0x89000000
++CONFIG_PAYLOAD_ENTRY=0x90000000
++CONFIG_RAMDISK_ENTRY=0x84000000
++CONFIG_FRAMEBUFFER_BASE=0xca000000
++CONFIG_FRAMEBUFFER_WIDTH=1080
++CONFIG_FRAMEBUFFER_HEIGHT=2280
++CONFIG_FRAMEBUFFER_STRIDE=4
+\ No newline at end of file

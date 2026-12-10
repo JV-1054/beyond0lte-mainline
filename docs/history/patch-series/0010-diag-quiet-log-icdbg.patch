@@ -1,0 +1,29 @@
+diff --git a/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts b/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+index da567a0..7a25754 100644
+--- a/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
++++ b/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+@@ -31,7 +31,7 @@
+ 		/* Android boot args. S-Boot normally supplies these; uniLoader
+ 		 * passes only our DTB, so they live here. hardware=exynos9820
+ 		 * matches the ROM's fstab.exynos9820 (Samsung platform name). */
+-		bootargs = "console=tty0 loglevel=8 printk.devkmsg=on androidboot.hardware=exynos9820 androidboot.super_partition=system androidboot.boot_devices=soc@0/13d60000.ufs androidboot.verifiedbootstate=orange androidboot.selinux=permissive androidboot.serialno=beyond0lte001 firmware_class.path=/vendor/firmware brcmfmac.roamoff=1 brcmfmac.host_wake=gpa0:7 pcie_aspm=off exynos9820_sleep.mode=3 pd_ignore_unused clk_ignore_unused pause_on_oops=1 s3c2410_wdt.tmr_atboot=1 initcall_debug";
++		bootargs = "console=tty0 loglevel=4 printk.devkmsg=on androidboot.hardware=exynos9820 androidboot.super_partition=system androidboot.boot_devices=soc@0/13d60000.ufs androidboot.verifiedbootstate=orange androidboot.selinux=permissive androidboot.serialno=beyond0lte001 firmware_class.path=/vendor/firmware brcmfmac.roamoff=1 brcmfmac.host_wake=gpa0:7 pcie_aspm=off exynos9820_sleep.mode=3 pd_ignore_unused clk_ignore_unused pause_on_oops=1 s3c2410_wdt.tmr_atboot=1";
+ 
+ 		framebuffer0: framebuffer@ca000000 {
+ 			compatible = "simple-framebuffer";
+diff --git a/init/main.c b/init/main.c
+index 7fd1efc..718669a 100644
+--- a/init/main.c
++++ b/init/main.c
+@@ -1404,9 +1404,11 @@ static void __init do_initcall_level(int level, char *command_line)
+ 		   level, level,
+ 		   NULL, ignore_unknown_bootoption);
+ 
++	pr_err("ICDBG level %s enter\n", initcall_level_names[level]);
+ 	do_trace_initcall_level(initcall_level_names[level]);
+ 	for (fn = initcall_levels[level]; fn < initcall_levels[level+1]; fn++)
+ 		do_one_initcall(initcall_from_entry(fn));
++	pr_err("ICDBG level %s done\n", initcall_level_names[level]);
+ }
+ 
+ static void __init do_initcalls(void)

@@ -1,0 +1,13 @@
+diff --git a/arch/arm64/boot/dts/exynos/exynos9820.dtsi b/arch/arm64/boot/dts/exynos/exynos9820.dtsi
+index a8cd3aa..6ed48c9 100644
+--- a/arch/arm64/boot/dts/exynos/exynos9820.dtsi
++++ b/arch/arm64/boot/dts/exynos/exynos9820.dtsi
+@@ -1006,7 +1006,7 @@
+ 		dwmmc2: dwmmc2@13d00000 {
+ 			compatible = "samsung,exynos9820-dw-mshc",
+ 				     "samsung,exynos7-dw-mshc";
+-			reg = <0x13d00000 0x200000>;
++			reg = <0x13d00000 0x10000>;
+ 			interrupts = <GIC_SPI 250 IRQ_TYPE_LEVEL_HIGH>;
+ 			clocks = <&cmu_fsys1 CLK_GOUT_FSYS1_MMC_CARD_I_ACLK>,
+ 				 <&cmu_fsys1 CLK_DOUT_FSYS1_MMC_CARD>;

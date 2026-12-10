@@ -1,0 +1,64 @@
+diff --git a/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts b/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+index 9109eee..abeab50 100644
+--- a/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
++++ b/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+@@ -31,7 +31,7 @@
+ 		/* Android boot args. S-Boot normally supplies these; uniLoader
+ 		 * passes only our DTB, so they live here. hardware=exynos9820
+ 		 * matches the ROM's fstab.exynos9820 (Samsung platform name). */
+-		bootargs = "console=tty0 loglevel=4 printk.devkmsg=on androidboot.hardware=exynos9820 androidboot.super_partition=system androidboot.boot_devices=soc@0/13d60000.ufs androidboot.verifiedbootstate=orange androidboot.selinux=permissive androidboot.serialno=beyond0lte001 firmware_class.path=/vendor/firmware brcmfmac.roamoff=1 brcmfmac.host_wake=gpa0:7 pcie_aspm=off exynos9820_sleep.mode=3 pd_ignore_unused clk_ignore_unused";
++		bootargs = "console=tty0 loglevel=8 printk.devkmsg=on androidboot.hardware=exynos9820 androidboot.super_partition=system androidboot.boot_devices=soc@0/13d60000.ufs androidboot.verifiedbootstate=orange androidboot.selinux=permissive androidboot.serialno=beyond0lte001 firmware_class.path=/vendor/firmware brcmfmac.roamoff=1 brcmfmac.host_wake=gpa0:7 pcie_aspm=off exynos9820_sleep.mode=3 pd_ignore_unused clk_ignore_unused";
+ 
+ 		framebuffer0: framebuffer@ca000000 {
+ 			compatible = "simple-framebuffer";
+diff --git a/drivers/gpu/drm/tiny/exynos9820-decon-kms.c b/drivers/gpu/drm/tiny/exynos9820-decon-kms.c
+index c6345ce..2baf64a 100644
+--- a/drivers/gpu/drm/tiny/exynos9820-decon-kms.c
++++ b/drivers/gpu/drm/tiny/exynos9820-decon-kms.c
+@@ -864,7 +864,6 @@ static int decon_probe(struct platform_device *pdev)
+ 	struct decon_kms *dk;
+ 	struct drm_device *drm;
+ 	void __iomem *decon, *idma;
+-	u32 boot_base, size;
+ 	int ret;
+ 
+ 	decon = devm_platform_ioremap_resource_byname(pdev, "decon");
+@@ -874,17 +873,6 @@ static int decon_probe(struct platform_device *pdev)
+ 	if (IS_ERR(idma))
+ 		return PTR_ERR(idma);
+ 
+-	/* Evict simpledrm BEFORE allocating our DRM minor so DECON gets card0. */
+-	size = readl(decon + DECON_BLENDER_BG_IMAGE_SIZE_0);
+-	boot_base = readl(idma + IDMA_IN_BASE_ADDR_Y);
+-	if ((size & 0xffff) >= 640 && (size >> 16) >= 480) {
+-		ret = aperture_remove_conflicting_devices(boot_base,
+-							  (size_t)(size & 0xffff) * (size >> 16) * 4,
+-							  decon_driver.name);
+-		if (ret)
+-			return ret;
+-	}
+-
+ 	dk = devm_drm_dev_alloc(dev, &decon_driver, struct decon_kms, drm);
+ 	if (IS_ERR(dk))
+ 		return PTR_ERR(dk);
+@@ -987,6 +975,20 @@ static int decon_probe(struct platform_device *pdev)
+ 
+ 	drm_mode_config_reset(drm);
+ 
++	/* Evict simpledrm only now: handover validation passed above and
++	 * every fallible probe step before registration succeeded.
++	 * Removing the aperture earlier kills the simple-framebuffer
++	 * console even when this probe then fails, leaving the screen
++	 * frozen on its last frame with the kernel running blind. This
++	 * still happens before drm_dev_register(), so DECON gets card0. */
++	if (dk->width >= 640 && dk->height >= 480) {
++		ret = aperture_remove_conflicting_devices(dk->boot_base,
++							  (size_t)dk->width * dk->height * 4,
++							  decon_driver.name);
++		if (ret)
++			return ret;
++	}
++
+ 	ret = drm_dev_register(drm, 0);
+ 	if (ret)
+ 		return ret;

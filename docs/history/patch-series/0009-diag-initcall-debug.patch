@@ -1,0 +1,13 @@
+diff --git a/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts b/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+index 0f1fe94..da567a0 100644
+--- a/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
++++ b/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+@@ -31,7 +31,7 @@
+ 		/* Android boot args. S-Boot normally supplies these; uniLoader
+ 		 * passes only our DTB, so they live here. hardware=exynos9820
+ 		 * matches the ROM's fstab.exynos9820 (Samsung platform name). */
+-		bootargs = "console=tty0 loglevel=8 printk.devkmsg=on androidboot.hardware=exynos9820 androidboot.super_partition=system androidboot.boot_devices=soc@0/13d60000.ufs androidboot.verifiedbootstate=orange androidboot.selinux=permissive androidboot.serialno=beyond0lte001 firmware_class.path=/vendor/firmware brcmfmac.roamoff=1 brcmfmac.host_wake=gpa0:7 pcie_aspm=off exynos9820_sleep.mode=3 pd_ignore_unused clk_ignore_unused pause_on_oops=1 s3c2410_wdt.tmr_atboot=1";
++		bootargs = "console=tty0 loglevel=8 printk.devkmsg=on androidboot.hardware=exynos9820 androidboot.super_partition=system androidboot.boot_devices=soc@0/13d60000.ufs androidboot.verifiedbootstate=orange androidboot.selinux=permissive androidboot.serialno=beyond0lte001 firmware_class.path=/vendor/firmware brcmfmac.roamoff=1 brcmfmac.host_wake=gpa0:7 pcie_aspm=off exynos9820_sleep.mode=3 pd_ignore_unused clk_ignore_unused pause_on_oops=1 s3c2410_wdt.tmr_atboot=1 initcall_debug";
+ 
+ 		framebuffer0: framebuffer@ca000000 {
+ 			compatible = "simple-framebuffer";

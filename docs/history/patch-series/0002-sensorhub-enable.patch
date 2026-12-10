@@ -1,0 +1,20 @@
+diff --git a/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts b/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+index 9109eeeae..30b1306a6 100644
+--- a/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
++++ b/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+@@ -511,9 +511,12 @@ &spi17 {
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&spi17_bus &spi17_cs>;
+ 	cs-gpios = <&gph0 3 GPIO_ACTIVE_LOW>;
+-	/* S10e sensor hub differs from S10+ (BCM4775); disable for first boot
+-	 * to avoid probe failures. Re-enable once validated on hardware. */
+-	status = "disabled";
++	/* S10e sensor hub: Broadcom BCM4775 (the stock DT calls the SPI
++	 * child "BCM4773"; the silicon reports AsicVersion 0x004775B0).
++	 * The hub needs its RAM patch from /lib/firmware/brcm/bcm4775-shub.patch
++	 * at runtime; without it the driver retries in its thread and the
++	 * hub stays idle (boot continues normally). */
++	status = "okay";
+ 
+ 	sensorhub@0 {
+ 		compatible = "brcm,bcm4775-shub";

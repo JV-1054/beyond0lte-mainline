@@ -1,0 +1,16 @@
+diff --git a/arch/arm64/boot/dts/exynos/exynos9820-common.dtsi b/arch/arm64/boot/dts/exynos/exynos9820-common.dtsi
+index 5ef08a2..b91c7dd 100644
+--- a/arch/arm64/boot/dts/exynos/exynos9820-common.dtsi
++++ b/arch/arm64/boot/dts/exynos/exynos9820-common.dtsi
+@@ -118,6 +118,10 @@
+ 			reg = <0x0 0xeb308000 0x48000>;
+ 			record-size = <0x4000>;
+ 			pmsg-size = <0x4000>;
+-			console-size = <0x40000>;
++			/* V16: stock (debug-snapshot-pstore) maps pmsg at this
++			 * offset with a 16 KiB capacity; a larger console ring
++			 * records used-size beyond it and stock then rejects
++			 * the whole buffer as invalid on readout. */
++			console-size = <0x4000>;
+ 			no-map;
+ 		};

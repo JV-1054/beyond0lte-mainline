@@ -24,7 +24,7 @@ found one at a time, each one masking the next:
 | Path | Contents |
 | --- | --- |
 | [`first-attempt.md`](first-attempt.md) | The running log of that series: what was flashed, what the device said, what was changed |
-| [`patches/`](patches/) | The patch series of that attempt, in order |
+| [`patch-series/`](patch-series/) | The patch series of that attempt, in order |
 | [`releases/`](releases/) | Its release notes |
 
 ## Why it is kept

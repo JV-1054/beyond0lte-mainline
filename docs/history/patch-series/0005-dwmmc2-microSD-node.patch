@@ -1,0 +1,70 @@
+diff --git a/arch/arm64/boot/dts/exynos/exynos9820-pinctrl.dtsi b/arch/arm64/boot/dts/exynos/exynos9820-pinctrl.dtsi
+index 9934059..3498cdc 100644
+--- a/arch/arm64/boot/dts/exynos/exynos9820-pinctrl.dtsi
++++ b/arch/arm64/boot/dts/exynos/exynos9820-pinctrl.dtsi
+@@ -494,6 +494,34 @@
+ 		interrupt-controller;
+ 		#interrupt-cells = <2>;
+ 	};
++
++	sd2_clk: sd2-clk-pins {
++		samsung,pins = "gpf1-0";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
++		samsung,pin-drv = <EXYNOS7_FSYS1_PIN_DRV_LV2>;
++	};
++
++	sd2_cmd: sd2-cmd-pins {
++		samsung,pins = "gpf1-1";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
++		samsung,pin-drv = <EXYNOS7_FSYS1_PIN_DRV_LV4>;
++	};
++
++	sd2_bus1: sd2-bus-width1-pins {
++		samsung,pins = "gpf1-2";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
++		samsung,pin-drv = <EXYNOS7_FSYS1_PIN_DRV_LV4>;
++	};
++
++	sd2_bus4: sd2-bus-width4-pins {
++		samsung,pins = "gpf1-3", "gpf1-4", "gpf1-5";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
++		samsung,pin-drv = <EXYNOS7_FSYS1_PIN_DRV_LV4>;
++	};
+ };
+ 
+ &pinctrl_peric0 {
+diff --git a/arch/arm64/boot/dts/exynos/exynos9820.dtsi b/arch/arm64/boot/dts/exynos/exynos9820.dtsi
+index 9abb98a..a8cd3aa 100644
+--- a/arch/arm64/boot/dts/exynos/exynos9820.dtsi
++++ b/arch/arm64/boot/dts/exynos/exynos9820.dtsi
+@@ -1003,6 +1003,26 @@
+ 			clocks = <&cmu_fsys1 CLK_GOUT_FSYS1_SYSREG_FSYS1_PCLK>;
+ 		};
+ 
++		dwmmc2: dwmmc2@13d00000 {
++			compatible = "samsung,exynos9820-dw-mshc",
++				     "samsung,exynos7-dw-mshc";
++			reg = <0x13d00000 0x200000>;
++			interrupts = <GIC_SPI 250 IRQ_TYPE_LEVEL_HIGH>;
++			clocks = <&cmu_fsys1 CLK_GOUT_FSYS1_MMC_CARD_I_ACLK>,
++				 <&cmu_fsys1 CLK_DOUT_FSYS1_MMC_CARD>;
++			clock-names = "biu", "ciu";
++			fifo-depth = <64>;
++			bus-width = <4>;
++			sd-uhs-sdr50;
++			sd-uhs-sdr104;
++			disable-wp;
++			max-frequency = <800000000>;
++			samsung,dw-mshc-sdr-timing = <3 0>;
++			samsung,dw-mshc-ddr-timing = <3 0>;
++			pinctrl-names = "default";
++			pinctrl-0 = <&sd2_clk &sd2_cmd &sd2_bus1 &sd2_bus4>;
++		};
++
+ 		pinctrl_fsys1: pinctrl@13c40000 {
+ 			compatible = "samsung,exynos9820-pinctrl";
+ 			reg = <0x13c40000 0x1000>;

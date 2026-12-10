@@ -1,0 +1,41 @@
+diff --git a/init/main.c b/init/main.c
+index 7fd1efc..23c3f93 100644
+--- a/init/main.c
++++ b/init/main.c
+@@ -1548,6 +1548,7 @@ static int __ref kernel_init(void *unused)
+ 	kernel_init_freeable();
+ 	/* need to finish all async __init code before freeing the memory */
+ 	async_synchronize_full();
++	pr_err("ICDBG2 after async_synchronize_full\n");
+ 
+ 	system_state = SYSTEM_FREEING_INITMEM;
+ 	kprobe_free_init_mem();
+@@ -1556,6 +1557,7 @@ static int __ref kernel_init(void *unused)
+ 	exit_boot_config();
+ 	free_initmem();
+ 	mark_readonly();
++	pr_err("ICDBG2 after mark_readonly\n");
+ 
+ 	/*
+ 	 * Kernel mappings are now finalized - update the userspace page-table
+@@ -1571,6 +1573,7 @@ static int __ref kernel_init(void *unused)
+ 	do_sysctl_args();
+ 
+ 	if (ramdisk_execute_command) {
++		pr_err("ICDBG2 about to run ramdisk init\n");
+ 		ret = run_init_process(ramdisk_execute_command);
+ 		if (!ret)
+ 			return 0;
+@@ -1656,10 +1659,12 @@ static noinline void __init kernel_init_freeable(void)
+ 	page_alloc_init_late();
+ 
+ 	do_basic_setup();
++	pr_err("ICDBG2 after do_basic_setup\n");
+ 
+ 	kunit_run_all_tests();
+ 
+ 	wait_for_initramfs();
++	pr_err("ICDBG2 after wait_for_initramfs\n");
+ 	console_on_rootfs();
+ 
+ 	/*

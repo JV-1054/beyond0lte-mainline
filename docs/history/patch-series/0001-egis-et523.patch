@@ -1,0 +1,3200 @@
+diff --git a/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts b/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+index 9109eeeae..20a0acb22 100644
+--- a/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
++++ b/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+@@ -534,6 +534,67 @@ sensorhub@0 {
+ 	};
+ };
+ 
++&soc {
++	usi00_usi: usi@104500c0 {
++		compatible = "samsung,exynos850-usi";
++		reg = <0x104500c0 0x20>;
++		ranges;
++
++		clock-names = "pclk",
++			      "ipclk";
++		clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI00_USI_PCLK>,
++			 <&cmu_peric0 CLK_GOUT_PERIC0_USI00_USI_IPCLK>;
++
++		#address-cells = <1>;
++		#size-cells = <1>;
++
++		samsung,sysreg = <&sysreg_peric0 0x1000>;
++		samsung,mode = <USI_MODE_SPI>;
++		status = "okay";
++
++		spi1: spi@10450000 {
++			compatible = "samsung,exynos850-spi";
++			reg = <0x10450000 0x30>;
++			interrupts = <GIC_SPI 382 IRQ_TYPE_LEVEL_HIGH>;
++
++			clock-names = "spi", "spi_busclk0";
++			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI00_USI_PCLK>,
++				 <&cmu_peric0 CLK_GOUT_PERIC0_USI00_USI_IPCLK>;
++
++			num-cs = <1>;
++			samsung,spi-src-clk = <0>;
++
++			#address-cells = <1>;
++			#size-cells = <0>;
++			pinctrl-names = "default";
++			pinctrl-0 = <&spi1_bus>;
++			cs-gpios = <&gpp0 3 GPIO_ACTIVE_LOW>;
++			status = "okay";
++
++			/* Egis ET523 side-mounted fingerprint sensor (power key).
++			 * Hardware mapping taken from the live device tree on a rooted
++			 * S10e (/sys/firmware/devicetree/base/spi@10450000/etspi-spi@0):
++			 * drdy=gpa1-3, sleep=gpg0-7, ldo=gph1-0, chipid ET523, orient 2.
++			 * Stock firmware used numeric etspi-{sleepPin,drdyPin,ldoPin}
++			 * properties; the Redline driver reads *-gpios instead. */
++			etspi@0 {
++				compatible = "etspi,et5xx";
++				reg = <0>;
++				spi-max-frequency = <13000000>;
++				pinctrl-names = "default", "pins_poweron", "pins_poweroff";
++				pinctrl-0 = <&btp_ipc &btp_ldo>;
++				pinctrl-1 = <&btp_ipc &btp_ldo>;
++				pinctrl-2 = <&btp_ipc &btp_ldo>;
++				drdy-gpios = <&gpa1 3 GPIO_ACTIVE_HIGH>;
++				sleep-gpios = <&gpg0 7 GPIO_ACTIVE_HIGH>;
++				ldo-gpios = <&gph1 0 GPIO_ACTIVE_HIGH>;
++
++				etspi-chipid = "ET523";
++				etspi-orient = <2>;
++			};
++		};
++	};
++};
+ 
+ / {
+ 	sound {
+diff --git a/arch/arm64/configs/beyond0lte-android.fragment b/arch/arm64/configs/beyond0lte-android.fragment
+index 841bd0e13..a3a977f61 100644
+--- a/arch/arm64/configs/beyond0lte-android.fragment
++++ b/arch/arm64/configs/beyond0lte-android.fragment
+@@ -77,3 +77,9 @@ CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y
+ 
+ # IO scheduler: Kyber
+ CONFIG_MQ_IOSCHED_KYBER=y
++
++# Fingerprint: S10e (beyond0lte) uses a side-mounted Egis ET523 sensor
++# (capacitive, on the power key) — not the S10/S10+ ultrasonic Goodix
++# qbt2000. SENSORS_ET5XX is Samsung's Egis ET5XX SPI driver
++# (drivers/fingerprint/et5xx-spi.c), built direct-SPI (no TrustZone).
++CONFIG_SENSORS_ET5XX=y
+diff --git a/drivers/fingerprint/Makefile b/drivers/fingerprint/Makefile
+index 92c38ca5c..0b33f4629 100644
+--- a/drivers/fingerprint/Makefile
++++ b/drivers/fingerprint/Makefile
+@@ -2,3 +2,13 @@ ccflags-y := -DENABLE_SENSORS_FPRINT_SECURE -Wformat
+ 
+ obj-$(CONFIG_SENSORS_FINGERPRINT)	+= fingerprint_sysfs.o
+ obj-$(CONFIG_SENSORS_QBT2000)		+= qbt2000_common.o qbt2000_platform.o
++
++# Samsung S10e (beyond0lte) uses an Egis ET523 side-mounted fingerprint
++# sensor (not the S10+/S10 ultrasonic qbt2000). Brought in from Samsung's
++# vendor driver (Egis ET5XX), ported to 7.2 APIs (gpiod/wakeup_source).
++# Built in direct-SPI mode only: the TrustZone path needs Samsung SMC/TA
++# glue that does not exist in this tree, so force-undefine the secure mode
++# for these two objects (ccflags-y above defines it directory-wide).
++obj-$(CONFIG_SENSORS_ET5XX)	+= et5xx-spi.o et5xx-spi_data_transfer.o
++CFLAGS_et5xx-spi.o += -UENABLE_SENSORS_FPRINT_SECURE
++CFLAGS_et5xx-spi_data_transfer.o += -UENABLE_SENSORS_FPRINT_SECURE
+diff --git a/drivers/fingerprint/et5xx-spi.c b/drivers/fingerprint/et5xx-spi.c
+new file mode 100644
+index 000000000..59f736da2
+--- /dev/null
++++ b/drivers/fingerprint/et5xx-spi.c
+@@ -0,0 +1,1729 @@
++/*
++ * Copyright (C) 2016 Samsung Electronics. All rights reserved.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * version 2 as published by the Free Software Foundation.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ */
++
++#include "fingerprint.h"
++#include "et5xx.h"
++
++#include <linux/module.h>
++#include <linux/kernel.h>
++#include <linux/fs.h>
++#include <linux/init.h>
++#include <linux/delay.h>
++#include <linux/poll.h>
++#include <linux/sched.h>
++#include <linux/irq.h>
++#include <asm/irq.h>
++#include <linux/io.h>
++#include <linux/interrupt.h>
++#include <linux/uaccess.h>
++#include <linux/platform_device.h>
++#include <linux/compat.h>
++#include <linux/of.h>
++#include <linux/timer.h>
++#include <linux/cdev.h>
++#include <linux/miscdevice.h>
++#include <linux/gpio/consumer.h>
++#include <linux/pm_wakeup.h>
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++#include <linux/smc.h>
++#endif
++#include <linux/sysfs.h>
++
++#include <linux/pinctrl/consumer.h>
++
++static DECLARE_BITMAP(minors, N_SPI_MINORS);
++
++static LIST_HEAD(device_list);
++static DEFINE_MUTEX(device_list_lock);
++
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++int fpsensor_goto_suspend =0;
++#endif
++
++static struct etspi_data *g_data;
++static DECLARE_WAIT_QUEUE_HEAD(interrupt_waitq);
++static unsigned int bufsiz = 1024;
++module_param(bufsiz, uint, 0444);
++MODULE_PARM_DESC(bufsiz, "data bytes in biggest supported SPI message");
++
++#if defined(ENABLE_SENSORS_FPRINT_SECURE)
++int fps_resume_set(void) {
++	int ret =0;
++
++	if (fpsensor_goto_suspend) {
++		fpsensor_goto_suspend = 0;
++#if !defined(CONFIG_TZDEV)
++		ret = exynos_smc(MC_FC_FP_PM_RESUME, 0, 0, 0);
++		pr_info("etspi %s : smc ret = %d\n", __func__, ret);
++#endif
++	}
++	return ret;
++}
++#endif
++
++static irqreturn_t etspi_fingerprint_interrupt(int irq, void *dev_id)
++{
++	struct etspi_data *etspi = (struct etspi_data *)dev_id;
++
++	etspi->int_count++;
++	etspi->finger_on = 1;
++	disable_irq_nosync(etspi->drdy_irq);
++	wake_up_interruptible(&interrupt_waitq);
++	if (etspi->fp_signal_lock)
++		__pm_wakeup_event(etspi->fp_signal_lock, 1000);
++	pr_info("%s FPS triggered.int_count(%d) On(%d)\n", __func__,
++		etspi->int_count, etspi->finger_on);
++	etspi->interrupt_count++;
++	return IRQ_HANDLED;
++}
++
++int etspi_Interrupt_Init(
++		struct etspi_data *etspi,
++		int int_ctrl,
++		int detect_period,
++		int detect_threshold)
++{
++	int status = 0;
++
++	etspi->finger_on = 0;
++	etspi->int_count = 0;
++	pr_info("%s int_ctrl = %d detect_period = %d detect_threshold = %d\n",
++				__func__,
++				int_ctrl,
++				detect_period,
++				detect_threshold);
++
++	etspi->detect_period = detect_period;
++	etspi->detect_threshold = detect_threshold;
++	etspi->drdy_irq = gpiod_to_irq(etspi->drdy_gpiod);
++
++	if (etspi->drdy_irq < 0) {
++		pr_err("%s gpiod_to_irq failed\n", __func__);
++		status = etspi->drdy_irq;
++		goto done;
++	}
++
++	if (etspi->drdy_irq_flag == DRDY_IRQ_DISABLE) {
++		if (request_irq
++			(etspi->drdy_irq, etspi_fingerprint_interrupt
++			, int_ctrl, "etspi_irq", etspi) < 0) {
++			pr_err("%s drdy request_irq failed\n", __func__);
++			status = -EBUSY;
++			goto done;
++		} else {
++			enable_irq_wake(etspi->drdy_irq);
++			etspi->drdy_irq_flag = DRDY_IRQ_ENABLE;
++		}
++	}
++done:
++	return status;
++}
++
++int etspi_Interrupt_Free(struct etspi_data *etspi)
++{
++	pr_info("%s\n", __func__);
++
++	if (etspi != NULL) {
++		if (etspi->drdy_irq_flag == DRDY_IRQ_ENABLE) {
++			if (!etspi->int_count)
++				disable_irq_nosync(etspi->drdy_irq);
++
++			disable_irq_wake(etspi->drdy_irq);
++			free_irq(etspi->drdy_irq, etspi);
++			etspi->drdy_irq_flag = DRDY_IRQ_DISABLE;
++		}
++		etspi->finger_on = 0;
++		etspi->int_count = 0;
++	}
++	return 0;
++}
++
++void etspi_Interrupt_Abort(struct etspi_data *etspi)
++{
++	etspi->finger_on = 1;
++	wake_up_interruptible(&interrupt_waitq);
++}
++
++unsigned int etspi_fps_interrupt_poll(
++		struct file *file,
++		struct poll_table_struct *wait)
++{
++	unsigned int mask = 0;
++	struct etspi_data *etspi = file->private_data;
++
++	pr_debug("%s FPS fps_interrupt_poll, finger_on(%d), int_count(%d)\n",
++		__func__, etspi->finger_on, etspi->int_count);
++
++	if (!etspi->finger_on)
++		poll_wait(file, &interrupt_waitq, wait);
++
++	if (etspi->finger_on) {
++		mask |= POLLIN | POLLRDNORM;
++		etspi->finger_on = 0;
++	}
++	return mask;
++}
++
++/*-------------------------------------------------------------------------*/
++
++static void etspi_reset(struct etspi_data *etspi)
++{
++	pr_info("%s\n", __func__);
++
++	gpiod_set_value(etspi->sleep_gpiod, 0);
++	usleep_range(1050, 1100);
++	gpiod_set_value(etspi->sleep_gpiod, 1);
++	etspi->reset_count++;
++}
++
++static void etspi_pin_control(struct etspi_data *etspi,
++	bool pin_set)
++{
++	int status = 0;
++
++	if (pin_set) {
++		if (!IS_ERR(etspi->pins_poweron)) {
++			status = pinctrl_select_state(etspi->p,
++				etspi->pins_poweron);
++			if (status)
++				pr_err("%s: can't set pin default state\n",
++					__func__);
++			pr_info("%s idle\n", __func__);
++		}
++	} else {
++		if (!IS_ERR(etspi->pins_poweroff)) {
++			status = pinctrl_select_state(etspi->p,
++				etspi->pins_poweroff);
++			if (status)
++				pr_err("%s: can't set pin sleep state\n",
++					__func__);
++			pr_info("%s sleep\n", __func__);
++		}
++	}
++}
++
++static void etspi_power_control(struct etspi_data *etspi, int status)
++{
++	pr_info("%s status = %d\n", __func__, status);
++	if (status == 1) {
++		etspi_pin_control(etspi, 1);
++		if (etspi->ldo_gpiod) {
++			gpiod_set_value(etspi->ldo_gpiod, 1);
++			etspi->ldo_enabled = 1;
++		}
++		usleep_range(1100, 1150);
++		if (etspi->sleep_gpiod)
++			gpiod_set_value(etspi->sleep_gpiod, 1);
++		usleep_range(10000, 10050);
++	} else if (status == 0) {
++#if defined(ENABLE_SENSORS_FPRINT_SECURE)
++#if !defined(CONFIG_TZDEV)
++		pr_info("%s: cs_set smc ret = %d\n", __func__,
++			exynos_smc(MC_FC_FP_CS_SET, 0, 0, 0));
++#endif
++#endif
++		if (etspi->sleep_gpiod)
++			gpiod_set_value(etspi->sleep_gpiod, 0);
++		if (etspi->ldo_gpiod) {
++			gpiod_set_value(etspi->ldo_gpiod, 0);
++			etspi->ldo_enabled = 0;
++		}
++
++		etspi_pin_control(etspi, 0);
++	} else {
++		pr_err("%s can't support this value. %d\n", __func__, status);
++	}
++}
++
++static ssize_t etspi_read(struct file *filp,
++						char __user *buf,
++						size_t count,
++						loff_t *f_pos)
++{
++	/*Implement by vendor if needed*/
++	return 0;
++}
++
++static ssize_t etspi_write(struct file *filp,
++						const char __user *buf,
++						size_t count,
++						loff_t *f_pos)
++{
++/*Implement by vendor if needed*/
++	return 0;
++}
++
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++static int etspi_sec_spi_prepare(struct sec_spi_info *spi_info,
++		struct spi_device *spi)
++{
++	struct clk *fp_spi_pclk, *fp_spi_sclk;
++#if defined(CONFIG_SOC_EXYNOS7870) || defined(CONFIG_SOC_EXYNOS7880)
++	struct clk *fp_spi_dma;
++	int ret = 0;
++#endif
++
++	fp_spi_pclk = clk_get(NULL, "fp-spi-pclk");
++	if (IS_ERR(fp_spi_pclk)) {
++		pr_err("%s Can't get fp_spi_pclk\n", __func__);
++		return PTR_ERR(fp_spi_pclk);
++	}
++
++	fp_spi_sclk = clk_get(NULL, "fp-spi-sclk");
++	if (IS_ERR(fp_spi_sclk)) {
++		pr_err("%s Can't get fp_spi_sclk\n", __func__);
++		return PTR_ERR(fp_spi_sclk);
++	}
++#if defined(CONFIG_SOC_EXYNOS7870) || defined(CONFIG_SOC_EXYNOS7880)
++	fp_spi_dma = clk_get(NULL, "apb_pclk");
++	if (IS_ERR(fp_spi_dma)) {
++		pr_err("%s Can't get apb_pclk\n", __func__);
++		return PTR_ERR(fp_spi_dma);
++	}
++#endif
++	clk_prepare_enable(fp_spi_pclk);
++	clk_prepare_enable(fp_spi_sclk);
++#if defined(CONFIG_SOC_EXYNOS7870) || defined(CONFIG_SOC_EXYNOS7880)
++	ret = clk_prepare_enable(fp_spi_dma);
++	if (ret) {
++		pr_err("%s clk_finger clk_prepare_enable failed %d\n",
++			__func__, ret);
++		return ret;
++	}
++#endif
++#if defined(CONFIG_SOC_EXYNOS9810) || defined(CONFIG_SOC_EXYNOS9820)
++/* There is a quarter-multiplier before the SPI */
++	clk_set_rate(fp_spi_sclk, spi_info->speed * 4);
++#else
++	clk_set_rate(fp_spi_sclk, spi_info->speed * 2);
++#endif
++
++	clk_put(fp_spi_pclk);
++	clk_put(fp_spi_sclk);
++#if defined(CONFIG_SOC_EXYNOS7870) || defined(CONFIG_SOC_EXYNOS7880)
++	clk_put(fp_spi_dma);
++#endif
++	return 0;
++}
++
++static int etspi_sec_spi_unprepare(struct sec_spi_info *spi_info,
++		struct spi_device *spi)
++{
++	struct clk *fp_spi_pclk, *fp_spi_sclk;
++#if defined(CONFIG_SOC_EXYNOS7870) || defined(CONFIG_SOC_EXYNOS7880)
++	struct clk *fp_spi_dma;
++#endif
++
++	fp_spi_pclk = clk_get(NULL, "fp-spi-pclk");
++	if (IS_ERR(fp_spi_pclk)) {
++		pr_err("%s Can't get fp_spi_pclk\n", __func__);
++		return PTR_ERR(fp_spi_pclk);
++	}
++
++	fp_spi_sclk = clk_get(NULL, "fp-spi-sclk");
++	if (IS_ERR(fp_spi_sclk)) {
++		pr_err("%s Can't get fp_spi_sclk\n", __func__);
++		return PTR_ERR(fp_spi_sclk);
++	}
++#if defined(CONFIG_SOC_EXYNOS7870) || defined(CONFIG_SOC_EXYNOS7880)
++	fp_spi_dma = clk_get(NULL, "apb_pclk");
++	if (IS_ERR(fp_spi_dma)) {
++		pr_err("%s Can't get apb_pclk\n", __func__);
++		return PTR_ERR(fp_spi_dma);
++	}
++#endif
++	clk_disable_unprepare(fp_spi_pclk);
++	clk_disable_unprepare(fp_spi_sclk);
++#if defined(CONFIG_SOC_EXYNOS7870) || defined(CONFIG_SOC_EXYNOS7880)
++	clk_disable_unprepare(fp_spi_dma);
++#endif
++	clk_put(fp_spi_pclk);
++	clk_put(fp_spi_sclk);
++#if defined(CONFIG_SOC_EXYNOS7870) || defined(CONFIG_SOC_EXYNOS7880)
++	clk_put(fp_spi_dma);
++#endif
++
++	return 0;
++}
++
++#if !defined(CONFIG_SOC_EXYNOS8890) && !defined(CONFIG_SOC_EXYNOS7570) \
++	&& !defined(CONFIG_SOC_EXYNOS7870) && !defined(CONFIG_SOC_EXYNOS7880) \
++	&& !defined(CONFIG_SOC_EXYNOS7885) && !defined(CONFIG_SOC_EXYNOS9810) \
++	&& !defined(CONFIG_SOC_EXYNOS9820)
++static struct amba_device *adev_dma;
++static int etspi_sec_dma_prepare(struct sec_spi_info *spi_info)
++{
++	struct device_node *np;
++
++	for_each_compatible_node(np, NULL, "arm,pl330") {
++		if (!of_device_is_available(np))
++			continue;
++
++		if (!of_dma_secure_mode(np))
++			continue;
++
++		adev_dma = of_find_amba_device_by_node(np);
++		pr_info("[%s]device_name:%s\n",
++			__func__, dev_name(&adev_dma->dev));
++		break;
++	}
++
++	if (adev_dma == NULL)
++		return -1;
++
++	pm_runtime_get_sync(&adev_dma->dev);
++
++	return 0;
++}
++
++static int etspi_sec_dma_unprepare(void)
++{
++	if (adev_dma == NULL)
++		return -1;
++
++	pm_runtime_put(&adev_dma->dev);
++
++	return 0;
++}
++#endif
++#endif
++
++static long etspi_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
++{
++	int err = 0, retval = 0;
++	struct etspi_data *etspi;
++	struct spi_device *spi;
++	u32 tmp;
++	struct egis_ioc_transfer *ioc = NULL;
++#ifdef CONFIG_SENSORS_FINGERPRINT_32BITS_PLATFORM_ONLY
++	struct egis_ioc_transfer_32 *ioc_32 = NULL;
++	u64 tx_buffer_64, rx_buffer_64;
++#endif
++	u8 *buf, *address, *result, *fr;
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	struct sec_spi_info *spi_info = NULL;
++#endif
++	/* Check type and command number */
++	if (_IOC_TYPE(cmd) != EGIS_IOC_MAGIC) {
++		pr_err("%s _IOC_TYPE(cmd) != EGIS_IOC_MAGIC", __func__);
++		return -ENOTTY;
++	}
++
++	/* Check access direction once here; don't repeat below.
++	 * IOC_DIR is from the user perspective, while access_ok is
++	 * from the kernel perspective; so they look reversed.
++	 */
++	if (_IOC_DIR(cmd) & _IOC_READ)
++		err = !access_ok((void __user *)arg,
++					_IOC_SIZE(cmd));
++	if (err == 0 && _IOC_DIR(cmd) & _IOC_WRITE)
++		err = !access_ok((void __user *)arg,
++					_IOC_SIZE(cmd));
++	if (err) {
++		pr_err("%s err", __func__);
++		return -EFAULT;
++	}
++
++	/* guard against device removal before, or while,
++	 * we issue this ioctl.
++	 */
++	etspi = filp->private_data;
++	spin_lock_irq(&etspi->spi_lock);
++	spi = spi_dev_get(etspi->spi);
++	spin_unlock_irq(&etspi->spi_lock);
++
++	if (spi == NULL) {
++		pr_err("%s spi == NULL", __func__);
++		return -ESHUTDOWN;
++	}
++
++	mutex_lock(&etspi->buf_lock);
++
++	/* segmented and/or full-duplex I/O request */
++	if ((_IOC_NR(cmd)) != (_IOC_NR(EGIS_IOC_MESSAGE(0))) \
++					|| (_IOC_DIR(cmd)) != _IOC_WRITE) {
++		retval = -ENOTTY;
++		goto out;
++	}
++
++	/*
++	 *	If platform is 32bit and kernel is 64bit
++	 *	We will alloc egis_ioc_transfer for 64bit and 32bit
++	 *	We use ioc_32(32bit) to get data from user mode.
++	 *	Then copy the ioc_32 to ioc(64bit).
++	 */
++#ifdef CONFIG_SENSORS_FINGERPRINT_32BITS_PLATFORM_ONLY
++	tmp = _IOC_SIZE(cmd);
++	if ((tmp == 0) || (tmp % sizeof(struct egis_ioc_transfer_32)) != 0) {
++		pr_err("%s ioc_32 size error\n", __func__);
++		retval = -EINVAL;
++		goto out;
++	}
++	ioc_32 = kmalloc(tmp, GFP_KERNEL);
++	if (ioc_32 == NULL) {
++		retval = -ENOMEM;
++		pr_err("%s ioc_32 kmalloc error\n", __func__);
++		goto out;
++	}
++	if (__copy_from_user(ioc_32, (void __user *)arg, tmp)) {
++		retval = -EFAULT;
++		pr_err("%s ioc_32 copy_from_user error\n", __func__);
++		goto out;
++	}
++	ioc = kmalloc(sizeof(struct egis_ioc_transfer), GFP_KERNEL);
++	if (ioc == NULL) {
++		retval = -ENOMEM;
++		pr_err("%s ioc kmalloc error\n", __func__);
++		goto out;
++	}
++	tx_buffer_64 = (u64)ioc_32->tx_buf;
++	rx_buffer_64 = (u64)ioc_32->rx_buf;
++	ioc->tx_buf = (u8 *)tx_buffer_64;
++	ioc->rx_buf = (u8 *)rx_buffer_64;
++	ioc->len = ioc_32->len;
++	ioc->speed_hz = ioc_32->speed_hz;
++	ioc->delay_usecs = ioc_32->delay_usecs;
++	ioc->bits_per_word = ioc_32->bits_per_word;
++	ioc->cs_change = ioc_32->cs_change;
++	ioc->opcode = ioc_32->opcode;
++	memcpy(ioc->pad, ioc_32->pad, 3);
++	kfree(ioc_32);
++#else
++	tmp = _IOC_SIZE(cmd);
++	if ((tmp == 0) || (tmp % sizeof(struct egis_ioc_transfer)) != 0) {
++		pr_err("%s ioc size error\n", __func__);
++		retval = -EINVAL;
++		goto out;
++	}
++	/* copy into scratch area */
++	ioc = kmalloc(tmp, GFP_KERNEL);
++	if (!ioc) {
++		retval = -ENOMEM;
++		goto out;
++	}
++	if (__copy_from_user(ioc, (void __user *)arg, tmp)) {
++		pr_err("%s __copy_from_user error\n", __func__);
++		retval = -EFAULT;
++		goto out;
++	}
++#endif
++
++	switch (ioc->opcode) {
++	/*
++	 * Read register
++	 * tx_buf include register address will be read
++	 */
++	case FP_REGISTER_READ:
++		address = ioc->tx_buf;
++		result = ioc->rx_buf;
++		pr_debug("etspi FP_REGISTER_READ\n");
++
++		retval = etspi_io_read_register(etspi, address, result);
++		if (retval < 0)	{
++			pr_err("%s FP_REGISTER_READ error retval = %d\n"
++			, __func__, retval);
++		}
++		break;
++
++	/*
++	 * Write data to register
++	 * tx_buf includes address and value will be wrote
++	 */
++	case FP_REGISTER_WRITE:
++		buf = ioc->tx_buf;
++		pr_debug("%s FP_REGISTER_WRITE\n", __func__);
++
++		retval = etspi_io_write_register(etspi, buf);
++		if (retval < 0) {
++			pr_err("%s FP_REGISTER_WRITE error retval = %d\n"
++			, __func__, retval);
++		}
++		break;
++	case FP_REGISTER_MREAD:
++		address = ioc->tx_buf;
++		result = ioc->rx_buf;
++		pr_debug("%s FP_REGISTER_MREAD\n", __func__);
++		retval = etspi_io_read_registerex(etspi, address, result,
++				ioc->len);
++		if (retval < 0) {
++			pr_err("%s FP_REGISTER_MREAD error retval = %d\n"
++			, __func__, retval);
++		}
++		break;
++	case FP_REGISTER_BREAD:
++		pr_debug("%s FP_REGISTER_BREAD\n", __func__);
++		retval = etspi_io_burst_read_register(etspi, ioc);
++		if (retval < 0) {
++			pr_err("%s FP_REGISTER_BREAD error retval = %d\n"
++			, __func__, retval);
++		}
++		break;
++	case FP_REGISTER_BWRITE:
++		pr_debug("%s FP_REGISTER_BWRITE\n", __func__);
++		retval = etspi_io_burst_write_register(etspi, ioc);
++		if (retval < 0) {
++			pr_err("%s FP_REGISTER_BWRITE error retval = %d\n"
++			, __func__, retval);
++		}
++		break;
++	case FP_REGISTER_BREAD_BACKWARD:
++		pr_debug("%s FP_REGISTER_BREAD_BACKWARD\n", __func__);
++		retval = etspi_io_burst_read_register_backward(etspi, ioc);
++		if (retval < 0) {
++			pr_err("%s FP_REGISTER_BREAD_BACKWARD error retval = %d\n"
++				, __func__, retval);
++		}
++		break;
++	case FP_REGISTER_BWRITE_BACKWARD:
++		pr_debug("%s FP_REGISTER_BWRITE_BACKWARD\n", __func__);
++		retval = etspi_io_burst_write_register_backward(etspi, ioc);
++		if (retval < 0) {
++			pr_err("%s FP_REGISTER_BWRITE_BACKWARD error retval = %d\n"
++				, __func__, retval);
++		}
++		break;
++	case FP_NVM_READ:
++		pr_debug("%s FP_NVM_READ, (%d)\n", __func__, spi->max_speed_hz);
++		retval = etspi_io_nvm_read(etspi, ioc);
++		if (retval < 0) {
++			pr_err("%s FP_NVM_READ error retval = %d\n"
++			, __func__, retval);
++		}
++		retval = etspi_io_nvm_off(etspi, ioc);
++		if (retval < 0) {
++			pr_err("%s FP_NVM_OFF error retval = %d\n"
++			, __func__, retval);
++		} else {
++			pr_debug("%s FP_NVM_OFF\n", __func__);
++		}
++		break;
++	case FP_NVM_WRITE:
++		pr_debug("%s FP_NVM_WRITE, (%d)\n", __func__,
++				spi->max_speed_hz);
++		retval = etspi_io_nvm_write(etspi, ioc);
++		if (retval < 0) {
++			pr_err("%s FP_NVM_WRITE error retval = %d\n"
++			, __func__, retval);
++		}
++		retval = etspi_io_nvm_off(etspi, ioc);
++		if (retval < 0) {
++			pr_err("%s FP_NVM_OFF error retval = %d\n"
++			, __func__, retval);
++		} else {
++			pr_debug("%s FP_NVM_OFF\n", __func__);
++		}
++		break;
++	case FP_NVM_WRITEEX:
++		pr_debug("%s FP_NVM_WRITEEX, (%d)\n", __func__,
++				spi->max_speed_hz);
++		retval = etspi_io_nvm_writeex(etspi, ioc);
++		if (retval < 0) {
++			pr_err("%s FP_NVM_WRITEEX error retval = %d\n"
++			, __func__, retval);
++		}
++		retval = etspi_io_nvm_off(etspi, ioc);
++		if (retval < 0) {
++			pr_err("%s FP_NVM_OFF error retval = %d\n"
++			, __func__, retval);
++		} else {
++			pr_debug("%s FP_NVM_OFF\n", __func__);
++		}
++		break;
++	case FP_NVM_OFF:
++		pr_debug("%s FP_NVM_OFF\n", __func__);
++		retval = etspi_io_nvm_off(etspi, ioc);
++		if (retval < 0) {
++			pr_err("%s FP_NVM_OFF error retval = %d\n"
++			, __func__, retval);
++		}
++		break;
++	case FP_VDM_READ:
++		pr_debug("%s FP_VDM_READ\n", __func__);
++		retval = etspi_io_vdm_read(etspi, ioc);
++		if (retval < 0) {
++			pr_err("%s FP_VDM_READ error retval = %d\n"
++			, __func__, retval);
++		} else {
++			pr_debug("%s FP_VDM_READ finished.\n", __func__);
++		}
++		break;
++	case FP_VDM_WRITE:
++		pr_debug("%s FP_VDM_WRITE\n", __func__);
++		retval = etspi_io_vdm_write(etspi, ioc);
++		if (retval < 0) {
++			pr_err("%s FP_VDM_WRITE error retval = %d\n"
++			, __func__, retval);
++		} else {
++			pr_debug("%s FP_VDM_WRTIE finished.\n", __func__);
++		}
++		break;
++	/*
++	 * Get one frame data from sensor
++	 */
++	case FP_GET_ONE_IMG:
++		fr = ioc->rx_buf;
++		pr_debug("%s FP_GET_ONE_IMG\n", __func__);
++
++		retval = etspi_io_get_frame(etspi, fr, ioc->len);
++		if (retval < 0) {
++			pr_err("%s FP_GET_ONE_IMG error retval = %d\n"
++			, __func__, retval);
++		}
++		break;
++
++	case FP_SENSOR_RESET:
++		pr_info("%s FP_SENSOR_RESET\n", __func__);
++		etspi_reset(etspi);
++		break;
++
++	case FP_RESET_SET:
++		break;
++
++
++	case FP_POWER_CONTROL:
++	case FP_POWER_CONTROL_ET5XX:
++		pr_info("%s FP_POWER_CONTROL, status = %d\n", __func__,
++				ioc->len);
++		etspi_power_control(etspi, ioc->len);
++		break;
++
++	case FP_SET_SPI_CLOCK:
++		pr_info("%s FP_SET_SPI_CLOCK, clock = %d\n", __func__,
++				ioc->speed_hz);
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++		if (etspi->enabled_clk) {
++			if (spi->max_speed_hz == ioc->speed_hz) {
++				pr_info("%s already enabled same clock.\n",
++					__func__);
++				break;
++			}
++			pr_info("%s already enabled. DISABLE_SPI_CLOCK\n",
++				__func__);
++			retval = etspi_sec_spi_unprepare(spi_info, spi);
++			if (retval < 0)
++				pr_err("%s: couldn't disable spi clks\n",
++					__func__);
++#if !defined(CONFIG_SOC_EXYNOS8890) && !defined(CONFIG_SOC_EXYNOS7570) \
++	&& !defined(CONFIG_SOC_EXYNOS7870) && !defined(CONFIG_SOC_EXYNOS7880) \
++	&& !defined(CONFIG_SOC_EXYNOS7885) && !defined(CONFIG_SOC_EXYNOS9810) \
++	&& !defined(CONFIG_SOC_EXYNOS9820)
++			retval = etspi_sec_dma_unprepare();
++			if (retval < 0)
++				pr_err("%s: couldn't disable spi dma\n",
++					__func__);
++#endif
++#ifdef FEATURE_SPI_WAKELOCK
++			wake_unlock(&etspi->fp_spi_lock);
++#endif
++			etspi->enabled_clk = false;
++		}
++		spi->max_speed_hz = ioc->speed_hz;
++		spi_info = kmalloc(sizeof(struct sec_spi_info),
++			GFP_KERNEL);
++		if (spi_info != NULL) {
++			pr_info("%s ENABLE_SPI_CLOCK\n", __func__);
++
++			spi_info->speed = spi->max_speed_hz;
++			retval = etspi_sec_spi_prepare(spi_info, spi);
++			if (retval < 0)
++				pr_err("%s: Unable to enable spi clk\n",
++					__func__);
++#if !defined(CONFIG_SOC_EXYNOS8890) && !defined(CONFIG_SOC_EXYNOS7570) \
++	&& !defined(CONFIG_SOC_EXYNOS7870) && !defined(CONFIG_SOC_EXYNOS7880) \
++	&& !defined(CONFIG_SOC_EXYNOS7885) && !defined(CONFIG_SOC_EXYNOS9810) \
++	&& !defined(CONFIG_SOC_EXYNOS9820)
++			retval = etspi_sec_dma_prepare(spi_info);
++			if (retval < 0)
++				pr_err("%s: Unable to enable spi dma\n",
++					__func__);
++#endif
++			kfree(spi_info);
++#ifdef FEATURE_SPI_WAKELOCK
++			wake_lock(&etspi->fp_spi_lock);
++#endif
++			etspi->enabled_clk = true;
++		} else
++			retval = -ENOMEM;
++#else
++		spi->max_speed_hz = ioc->speed_hz;
++#endif
++		break;
++
++	/*
++	 * Trigger initial routine
++	 */
++	case INT_TRIGGER_INIT:
++		pr_debug("%s Trigger function init\n", __func__);
++		retval = etspi_Interrupt_Init(
++				etspi,
++				(int)ioc->pad[0],
++				(int)ioc->pad[1],
++				(int)ioc->pad[2]);
++		break;
++	/* trigger */
++	case INT_TRIGGER_CLOSE:
++		pr_debug("%s Trigger function close\n", __func__);
++		retval = etspi_Interrupt_Free(etspi);
++		break;
++	/* Poll Abort */
++	case INT_TRIGGER_ABORT:
++		pr_debug("%s Trigger function abort\n", __func__);
++		etspi_Interrupt_Abort(etspi);
++		break;
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	case FP_DISABLE_SPI_CLOCK:
++		pr_info("%s FP_DISABLE_SPI_CLOCK\n", __func__);
++
++		if (etspi->enabled_clk) {
++			pr_info("%s DISABLE_SPI_CLOCK\n", __func__);
++
++			retval = etspi_sec_spi_unprepare(spi_info, spi);
++			if (retval < 0)
++				pr_err("%s: couldn't disable spi clks\n",
++					__func__);
++#if !defined(CONFIG_SOC_EXYNOS8890) && !defined(CONFIG_SOC_EXYNOS7570) \
++	&& !defined(CONFIG_SOC_EXYNOS7870) && !defined(CONFIG_SOC_EXYNOS7880) \
++	&& !defined(CONFIG_SOC_EXYNOS7885) && !defined(CONFIG_SOC_EXYNOS9810) \
++	&& !defined(CONFIG_SOC_EXYNOS9820)
++			retval = etspi_sec_dma_unprepare();
++			if (retval < 0)
++				pr_err("%s: couldn't disable spi dma\n",
++					__func__);
++#endif
++#ifdef FEATURE_SPI_WAKELOCK
++			wake_unlock(&etspi->fp_spi_lock);
++#endif
++			etspi->enabled_clk = false;
++		}
++		break;
++	case FP_CPU_SPEEDUP:
++		pr_info("%s FP_CPU_SPEEDUP\n", __func__);
++
++		if (ioc->len) {
++			u8 retry_cnt = 0;
++
++			pr_info("%s FP_CPU_SPEEDUP ON:%d, retry: %d\n",
++				__func__, ioc->len, retry_cnt);
++#if defined(CONFIG_SECURE_OS_BOOSTER_API)
++			do {
++				retval = secos_booster_start(ioc->len - 1);
++				retry_cnt++;
++				if (retval) {
++					pr_err("%s: booster start failed. (%d) retry: %d\n"
++						, __func__, retval, retry_cnt);
++					if (retry_cnt < 7)
++						usleep_range(500, 510);
++				}
++			} while (retval && retry_cnt < 7);
++#elif defined(CONFIG_TZDEV_BOOST)
++			tz_boost_enable();
++#endif
++		} else {
++			pr_info("%s FP_CPU_SPEEDUP OFF\n", __func__);
++#if defined(CONFIG_SECURE_OS_BOOSTER_API)
++			retval = secos_booster_stop();
++			if (retval)
++				pr_err("%s: booster stop failed. (%d)\n"
++					, __func__, retval);
++#elif defined(CONFIG_TZDEV_BOOST)
++			tz_boost_disable();
++#endif
++		}
++		break;
++	case FP_SET_SENSOR_TYPE:
++		if ((int)ioc->len >= SENSOR_OOO &&
++				(int)ioc->len < SENSOR_MAXIMUM) {
++			if ((int)ioc->len == SENSOR_OOO &&
++					etspi->sensortype == SENSOR_FAILED) {
++				pr_info("%s maintain type check from out of order :%s\n",
++					__func__,
++					sensor_status[g_data->sensortype + 2]);
++			} else {
++				etspi->sensortype = (int)ioc->len;
++				pr_info("%s FP_SET_SENSOR_TYPE :%s\n",
++					__func__,
++					sensor_status[g_data->sensortype + 2]);
++			}
++		} else {
++			pr_err("%s FP_SET_SENSOR_TYPE invalid value %d\n",
++					__func__, (int)ioc->len);
++			etspi->sensortype = SENSOR_UNKNOWN;
++		}
++		break;
++	case FP_SET_LOCKSCREEN:
++		pr_info("%s FP_SET_LOCKSCREEN\n", __func__);
++		break;
++	case FP_SET_WAKE_UP_SIGNAL:
++		pr_info("%s FP_SET_WAKE_UP_SIGNAL\n", __func__);
++		break;
++#endif
++	case FP_SENSOR_ORIENT:
++		pr_info("%s: orient is %d", __func__, etspi->orient);
++
++		retval = put_user(etspi->orient, (u8 __user *) (uintptr_t)ioc->rx_buf);
++		if (retval != 0)
++			pr_err("%s FP_SENSOR_ORIENT put_user fail: %d\n", __func__, retval);
++		break;
++
++	case FP_SPI_VALUE:
++		etspi->spi_value = ioc->len;
++		pr_info("%s spi_value: 0x%x\n", __func__,etspi->spi_value);
++			break;
++	case FP_IOCTL_RESERVED_01:
++	case FP_IOCTL_RESERVED_02:
++			break;
++	default:
++		retval = -EFAULT;
++		break;
++
++	}
++
++out:
++	if (ioc != NULL)
++		kfree(ioc);
++
++	mutex_unlock(&etspi->buf_lock);
++	spi_dev_put(spi);
++	if (retval < 0)
++		pr_err("%s retval = %d\n", __func__, retval);
++	return retval;
++}
++
++#ifdef CONFIG_COMPAT
++static long etspi_compat_ioctl(struct file *filp,
++	unsigned int cmd,
++	unsigned long arg)
++{
++	return etspi_ioctl(filp, cmd, (unsigned long)compat_ptr(arg));
++}
++#else
++#define etspi_compat_ioctl NULL
++#endif
++/* CONFIG_COMPAT */
++
++static int etspi_open(struct inode *inode, struct file *filp)
++{
++	struct etspi_data *etspi;
++	int	status = -ENXIO;
++
++	pr_info("%s\n", __func__);
++	mutex_lock(&device_list_lock);
++
++	list_for_each_entry(etspi, &device_list, device_entry) {
++		if (etspi->devt == inode->i_rdev) {
++			status = 0;
++			break;
++		}
++	}
++	if (status == 0) {
++		if (etspi->buf == NULL) {
++			etspi->buf = kmalloc(bufsiz, GFP_KERNEL);
++			if (etspi->buf == NULL) {
++				dev_dbg(&etspi->spi->dev, "open/ENOMEM\n");
++				status = -ENOMEM;
++			}
++		}
++		if (status == 0) {
++			etspi->users++;
++			filp->private_data = etspi;
++			nonseekable_open(inode, filp);
++			etspi->bufsiz = bufsiz;
++		}
++	} else
++		pr_debug("%s nothing for minor %d\n"
++			, __func__, iminor(inode));
++
++	mutex_unlock(&device_list_lock);
++	return status;
++}
++
++static int etspi_release(struct inode *inode, struct file *filp)
++{
++	struct etspi_data *etspi;
++
++	pr_info("%s\n", __func__);
++	mutex_lock(&device_list_lock);
++	etspi = filp->private_data;
++	filp->private_data = NULL;
++
++	/* last close? */
++	etspi->users--;
++	if (etspi->users == 0) {
++		int	dofree;
++
++		kfree(etspi->buf);
++		etspi->buf = NULL;
++
++		/* ... after we unbound from the underlying device? */
++		spin_lock_irq(&etspi->spi_lock);
++		dofree = (etspi->spi == NULL);
++		spin_unlock_irq(&etspi->spi_lock);
++
++		if (dofree)
++			kfree(etspi);
++	}
++	mutex_unlock(&device_list_lock);
++
++	return 0;
++}
++
++int etspi_platformInit(struct etspi_data *etspi)
++{
++	int status = 0;
++
++	pr_info("%s\n", __func__);
++	/*
++	 * GPIOs (sleep/drdy/ldo) are acquired via devm_gpiod_get in
++	 * etspi_parse_dt (with directions from the devm_gpiod_get flags);
++	 * here we only verify them and set up the wakeup source used for
++	 * the DRDY wake event.
++	 */
++	if (etspi != NULL) {
++		etspi->drdy_irq_flag = DRDY_IRQ_DISABLE;
++
++		if (IS_ERR_OR_NULL(etspi->sleep_gpiod) ||
++		    IS_ERR_OR_NULL(etspi->drdy_gpiod)) {
++			pr_err("%s sleep/drdy gpiod not acquired\n", __func__);
++			status = -EPROBE_DEFER;
++			goto etspi_platformInit_failed;
++		}
++
++		if (etspi->ldo_gpiod)
++			etspi->ldo_enabled = 0;
++
++		pr_info("%s sleep value =%d\n"
++				"%s ldo en value =%d\n",
++				__func__, gpiod_get_value(etspi->sleep_gpiod),
++				__func__, etspi->ldo_gpiod ?
++					gpiod_get_value(etspi->ldo_gpiod) : -1);
++	} else {
++		status = -EFAULT;
++		goto etspi_platformInit_failed;
++	}
++
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++#ifdef FEATURE_SPI_WAKELOCK
++		etspi->fp_spi_lock = wakeup_source_register(&etspi->spi->dev,
++					"etspi_wake_lock");
++#endif
++#endif
++		etspi->fp_signal_lock = wakeup_source_register(&etspi->spi->dev,
++					"etspi_sigwake_lock");
++
++	pr_info("%s successful status=%d\n", __func__, status);
++	return status;
++etspi_platformInit_failed:
++	pr_err("%s is failed\n", __func__);
++	return status;
++}
++
++void etspi_platformUninit(struct etspi_data *etspi)
++{
++	pr_info("%s\n", __func__);
++
++	if (etspi != NULL) {
++		if (etspi->drdy_irq_flag == DRDY_IRQ_ENABLE) {
++			disable_irq_wake(etspi->drdy_irq);
++			disable_irq(etspi->drdy_irq);
++			free_irq(etspi->drdy_irq, etspi);
++			etspi->drdy_irq_flag = DRDY_IRQ_DISABLE;
++		}
++		/* GPIOs are devm-managed; no gpio_free needed. */
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++#ifdef FEATURE_SPI_WAKELOCK
++		wakeup_source_unregister(etspi->fp_spi_lock);
++#endif
++#endif
++		wakeup_source_unregister(etspi->fp_signal_lock);
++	}
++}
++
++static int etspi_parse_dt(struct device *dev,
++	struct etspi_data *data)
++{
++	struct device_node *np = dev->of_node;
++	int errorno = 0;
++
++	/*
++	 * Sleep, Drdy and Ldo GPIOs come from the DTS as
++	 * sleep-gpios / drdy-gpios / ldo-gpios (Samsung's stock
++	 * etspi-sleepPin / etspi-drdyPin / etspi-ldoPin numeric
++	 * properties are converted to gpiod in the Redline DTS).
++	 */
++	data->sleep_gpiod = devm_gpiod_get(dev, "sleep", GPIOD_OUT_LOW);
++	if (IS_ERR(data->sleep_gpiod)) {
++		errorno = PTR_ERR(data->sleep_gpiod);
++		pr_err("%s: fail to get sleep gpiod (%d)\n", __func__, errorno);
++		goto dt_exit;
++	}
++	pr_info("%s: sleep gpiod acquired\n", __func__);
++
++	data->drdy_gpiod = devm_gpiod_get(dev, "drdy", GPIOD_IN);
++	if (IS_ERR(data->drdy_gpiod)) {
++		errorno = PTR_ERR(data->drdy_gpiod);
++		pr_err("%s: fail to get drdy gpiod (%d)\n", __func__, errorno);
++		goto dt_exit;
++	}
++	pr_info("%s: drdy gpiod acquired, value=%d\n", __func__,
++		gpiod_get_value(data->drdy_gpiod));
++
++	data->ldo_gpiod = devm_gpiod_get_optional(dev, "ldo", GPIOD_OUT_LOW);
++	if (IS_ERR(data->ldo_gpiod)) {
++		pr_err("%s: fail to get ldo gpiod (%ld) - continuing without ldo\n",
++			__func__, PTR_ERR(data->ldo_gpiod));
++		data->ldo_gpiod = NULL;
++	} else if (data->ldo_gpiod) {
++		pr_info("%s: ldo gpiod acquired\n", __func__);
++	}
++
++	if (of_property_read_string_index(np, "etspi-chipid", 0,
++			(const char **)&data->chipid)) {
++		data->chipid = NULL;
++	}
++	pr_info("%s: chipid: %s\n", __func__, data->chipid);
++
++	if (of_property_read_u32(np, "etspi-orient", &data->orient))
++		data->orient = 0;
++	pr_info("%s: orient: %d\n", __func__, data->orient);
++
++	data->p = pinctrl_get_select_default(dev);
++	if (IS_ERR(data->p)) {
++		errorno = PTR_ERR(data->p);
++		pr_err("%s: failed pinctrl_get (%d)\n", __func__, errorno);
++		goto dt_exit;
++	}
++
++#if !defined(ENABLE_SENSORS_FPRINT_SECURE) || defined(DISABLED_GPIO_PROTECTION)
++	data->pins_poweroff = pinctrl_lookup_state(data->p, "pins_poweroff");
++#else
++	data->pins_poweroff = pinctrl_lookup_state(data->p, "pins_poweroff_tz");
++#endif
++	if (IS_ERR(data->pins_poweroff)) {
++		errorno = PTR_ERR(data->pins_poweroff);
++		pr_err("%s : could not get pins sleep_state (%d)\n",
++			__func__, errorno);
++		goto fail_pinctrl_get;
++	}
++
++#if !defined(ENABLE_SENSORS_FPRINT_SECURE) || defined(DISABLED_GPIO_PROTECTION)
++	data->pins_poweron = pinctrl_lookup_state(data->p, "pins_poweron");
++#else
++	data->pins_poweron = pinctrl_lookup_state(data->p, "pins_poweron_tz");
++#endif
++	if (IS_ERR(data->pins_poweron)) {
++		errorno = PTR_ERR(data->pins_poweron);
++		pr_err("%s : could not get pins idle_state (%d)\n",
++			__func__, errorno);
++		goto fail_pinctrl_get;
++	}
++
++	pr_info("%s is successful\n", __func__);
++	return errorno;
++fail_pinctrl_get:
++		pinctrl_put(data->p);
++dt_exit:
++	pr_err("%s is failed\n", __func__);
++	return errorno;
++}
++
++static const struct file_operations etspi_fops = {
++	.owner = THIS_MODULE,
++	.write = etspi_write,
++	.read = etspi_read,
++	.unlocked_ioctl = etspi_ioctl,
++	.compat_ioctl = etspi_compat_ioctl,
++	.open = etspi_open,
++	.release = etspi_release,
++	.llseek = noop_llseek,
++	.poll = etspi_fps_interrupt_poll
++};
++
++#ifndef ENABLE_SENSORS_FPRINT_SECURE
++static int etspi_type_check(struct etspi_data *etspi)
++{
++	u8 buf1, buf2, buf3, buf4, buf5, buf6, buf7;
++
++	etspi_power_control(g_data, 1);
++
++	msleep(20);
++	etspi_read_register(etspi, 0x00, &buf1);
++	if (buf1 != 0xAA) {
++		etspi->sensortype = SENSOR_FAILED;
++		pr_info("%s sensor not ready, status = %x\n", __func__, buf1);
++		etspi_power_control(g_data, 0);
++		return -ENODEV;
++	}
++
++	etspi_read_register(etspi, 0xFD, &buf1);
++	etspi_read_register(etspi, 0xFE, &buf2);
++	etspi_read_register(etspi, 0xFF, &buf3);
++
++	etspi_read_register(etspi, 0x20, &buf4);
++	etspi_read_register(etspi, 0x21, &buf5);
++	etspi_read_register(etspi, 0x23, &buf6);
++	etspi_read_register(etspi, 0x24, &buf7);
++
++	etspi_power_control(g_data, 0);
++
++	pr_info("%s buf1-7: %x, %x, %x, %x, %x, %x, %x\n",
++		__func__, buf1, buf2, buf3, buf4, buf5, buf6, buf7);
++
++	/*
++	 * type check return value
++	 * ET510C : 0X00 / 0X66 / 0X00 / 0X33
++	 * ET510D : 0x03 / 0x0A / 0x05
++	 * ET516B : 0x01 or 0x02 / 0x10 / 0x05
++	 * ET520  : 0x03 / 0x14 / 0x05
++	 * ET523  : 0x00 / 0x17 / 0x05
++	 */
++	if (((buf1 == 0x01) || (buf1 == 0x02))
++		&& (buf2 == 0x10) && (buf3 == 0x05)) {
++		etspi->sensortype = SENSOR_EGIS;
++		pr_info("%s sensor type is EGIS ET516B sensor\n", __func__);
++	} else  if ((buf1 == 0x03) && (buf2 == 0x0A) && (buf3 == 0x05)) {
++		etspi->sensortype = SENSOR_EGIS;
++		pr_info("%s sensor type is EGIS ET510D sensor\n", __func__);
++	} else  if ((buf1 == 0x03) && (buf2 == 0x14) && (buf3 == 0x05)) {
++		etspi->sensortype = SENSOR_EGIS;
++		pr_info("%s sensor type is EGIS ET520 sensor\n", __func__);
++	} else if((buf1 == 0x00) && (buf2 == 0x17) && (buf3 == 0x05)) {
++		etspi->sensortype = SENSOR_EGIS;
++		pr_info("%s sensor type is EGIS ET523 sensor\n", __func__);
++	} else {
++		if ((buf4 == 0x00) && (buf5 == 0x66)
++				&& (buf6 == 0x00) && (buf7 == 0x33)) {
++			etspi->sensortype = SENSOR_EGIS;
++			pr_info("%s sensor type is EGIS ET510C sensor\n",
++					__func__);
++		} else {
++			etspi->sensortype = SENSOR_FAILED;
++			pr_info("%s sensor type is FAILED\n", __func__);
++			return -ENODEV;
++		}
++	}
++	return 0;
++}
++#endif
++
++static ssize_t etspi_bfs_values_show(struct device *dev,
++				      struct device_attribute *attr, char *buf)
++{
++	struct etspi_data *data = dev_get_drvdata(dev);
++
++	return snprintf(buf, PAGE_SIZE, "\"FP_SPICLK\":\"%d\"\n",
++			data->spi->max_speed_hz);
++}
++
++static ssize_t etspi_type_check_show(struct device *dev,
++				struct device_attribute *attr, char *buf)
++{
++	struct etspi_data *data = dev_get_drvdata(dev);
++#ifndef ENABLE_SENSORS_FPRINT_SECURE
++	int retry = 0;
++	int status = 0;
++
++	do {
++		status = etspi_type_check(data);
++		pr_info("%s type (%u), retry (%d)\n"
++			, __func__, data->sensortype, retry);
++	} while (!data->sensortype && ++retry < 3);
++
++	if (status == -ENODEV)
++		pr_info("%s type check fail\n", __func__);
++#endif
++	return snprintf(buf, PAGE_SIZE, "%d\n", data->sensortype);
++}
++
++static ssize_t etspi_vendor_show(struct device *dev,
++	struct device_attribute *attr, char *buf)
++{
++	return snprintf(buf, PAGE_SIZE, "%s\n", VENDOR);
++}
++
++static ssize_t etspi_name_show(struct device *dev,
++	struct device_attribute *attr, char *buf)
++{
++	return snprintf(buf, PAGE_SIZE, "%s\n", g_data->chipid);
++}
++
++static ssize_t etspi_adm_show(struct device *dev,
++	struct device_attribute *attr, char *buf)
++{
++	return snprintf(buf, PAGE_SIZE, "%d\n", DETECT_ADM);
++}
++
++static ssize_t etspi_intcnt_show(struct device *dev,
++			       struct device_attribute *attr, char *buf)
++{
++	struct etspi_data *data = dev_get_drvdata(dev);
++	return snprintf(buf, PAGE_SIZE, "%d\n", data->interrupt_count);
++}
++
++static ssize_t etspi_intcnt_store(struct device *dev,
++				struct device_attribute *attr, const char *buf,
++				size_t size)
++{
++	struct etspi_data *data = dev_get_drvdata(dev);
++
++	if (sysfs_streq(buf, "c")) {
++		data->interrupt_count = 0;
++		pr_info("initialization is done\n");
++	}
++	return size;
++}
++
++static ssize_t etspi_resetcnt_show(struct device *dev,
++			       struct device_attribute *attr, char *buf)
++{
++	struct etspi_data *data = dev_get_drvdata(dev);
++	return snprintf(buf, PAGE_SIZE, "%d\n", data->reset_count);
++}
++
++static ssize_t etspi_resetcnt_store(struct device *dev,
++				struct device_attribute *attr, const char *buf,
++				size_t size)
++{
++	struct etspi_data *data = dev_get_drvdata(dev);
++
++	if (sysfs_streq(buf, "c")) {
++		data->reset_count = 0;
++		pr_info("initialization is done\n");
++	}
++	return size;
++}
++
++static DEVICE_ATTR(bfs_values, 0444, etspi_bfs_values_show, NULL);
++static DEVICE_ATTR(type_check, 0444, etspi_type_check_show, NULL);
++static DEVICE_ATTR(vendor, 0444, etspi_vendor_show, NULL);
++static DEVICE_ATTR(name, 0444, etspi_name_show, NULL);
++static DEVICE_ATTR(adm, 0444, etspi_adm_show, NULL);
++static DEVICE_ATTR(intcnt, 0664, etspi_intcnt_show, etspi_intcnt_store);
++static DEVICE_ATTR(resetcnt, 0664, etspi_resetcnt_show, etspi_resetcnt_store);
++
++static struct device_attribute *fp_attrs[] = {
++	&dev_attr_bfs_values,
++	&dev_attr_type_check,
++	&dev_attr_vendor,
++	&dev_attr_name,
++	&dev_attr_adm,
++	&dev_attr_intcnt,
++	&dev_attr_resetcnt,
++	NULL,
++};
++
++static void etspi_work_func_debug(struct work_struct *work)
++{
++	u8 ldo_value = 0;
++
++		if (g_data->ldo_gpiod)
++		ldo_value = gpiod_get_value(g_data->ldo_gpiod);
++
++	pr_info("%s ldo: %d, sleep: %d, tz: %d, spi_value: 0x%x, type: %s\n",
++		__func__,
++				ldo_value, gpiod_get_value(g_data->sleep_gpiod),
++		g_data->tz_mode, g_data->spi_value,
++		sensor_status[g_data->sensortype + 2]);
++}
++
++static void etspi_enable_debug_timer(void)
++{
++	mod_timer(&g_data->dbg_timer,
++		round_jiffies_up(jiffies + FPSENSOR_DEBUG_TIMER_SEC));
++}
++
++static void etspi_disable_debug_timer(void)
++{
++	timer_delete_sync(&g_data->dbg_timer);
++	cancel_work_sync(&g_data->work_debug);
++}
++
++static void etspi_timer_func(struct timer_list *t)
++{
++	queue_work(g_data->wq_dbg, &g_data->work_debug);
++	mod_timer(&g_data->dbg_timer,
++		round_jiffies_up(jiffies + FPSENSOR_DEBUG_TIMER_SEC));
++}
++
++static int etspi_set_timer(struct etspi_data *etspi)
++{
++	int status = 0;
++
++	timer_setup(&etspi->dbg_timer, etspi_timer_func, 0);
++	etspi->wq_dbg =
++		create_singlethread_workqueue("etspi_debug_wq");
++	if (!etspi->wq_dbg) {
++		status = -ENOMEM;
++		pr_err("%s could not create workqueue\n", __func__);
++		return status;
++	}
++	INIT_WORK(&etspi->work_debug, etspi_work_func_debug);
++	return status;
++}
++
++#ifndef ENABLE_SENSORS_FPRINT_SECURE
++#ifdef CONFIG_SOC_EXYNOS8890
++static int etspi_set_cs_gpio(struct etspi_data *etspi,
++	struct s3c64xx_spi_csinfo *cs)
++{
++	int status = -1;
++
++	pr_info("%s, spi auto cs mode(%d)\n", __func__, cs->cs_mode);
++
++	if (etspi->cs_gpio) {
++		cs->line = etspi->cs_gpio;
++		if (!gpio_is_valid(cs->line))
++			cs->line = 0;
++	} else {
++		cs->line = 0;
++	}
++
++	if (cs->line != 0) {
++		status = gpio_request_one(cs->line, GPIOF_OUT_INIT_HIGH,
++					dev_name(&etspi->spi->dev));
++		if (status) {
++			dev_err(&etspi->spi->dev,
++				"Failed to get /CS gpio [%d]: %d\n",
++				cs->line, status);
++		}
++	}
++
++	return status;
++}
++#endif
++#endif
++
++/*-------------------------------------------------------------------------*/
++
++static struct class *etspi_class;
++
++/*-------------------------------------------------------------------------*/
++
++static int etspi_probe(struct spi_device *spi)
++{
++	struct etspi_data *etspi;
++	int status;
++	unsigned long minor;
++#ifndef ENABLE_SENSORS_FPRINT_SECURE
++	int retry = 0;
++#ifdef CONFIG_SOC_EXYNOS8890
++	struct s3c64xx_spi_csinfo *cs;
++#endif
++#endif
++
++	pr_info("%s\n", __func__);
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	fpsensor_goto_suspend = 0;
++#endif
++	/* Allocate driver data */
++	etspi = kzalloc(sizeof(*etspi), GFP_KERNEL);
++	if (!etspi)
++		return -ENOMEM;
++
++	/* device tree call */
++	if (spi->dev.of_node) {
++		status = etspi_parse_dt(&spi->dev, etspi);
++		if (status) {
++			pr_err("%s - Failed to parse DT\n", __func__);
++			goto etspi_probe_parse_dt_failed;
++		}
++	}
++
++	/* Initialize the driver data */
++	etspi->spi = spi;
++	g_data = etspi;
++
++	spin_lock_init(&etspi->spi_lock);
++	mutex_init(&etspi->buf_lock);
++	mutex_init(&device_list_lock);
++
++	INIT_LIST_HEAD(&etspi->device_entry);
++
++	/* platform init */
++	status = etspi_platformInit(etspi);
++	if (status != 0) {
++		pr_err("%s platforminit failed\n", __func__);
++		goto etspi_probe_platformInit_failed;
++	}
++
++	spi->bits_per_word = 8;
++	spi->max_speed_hz = SLOW_BAUD_RATE;
++	spi->mode = SPI_MODE_0;
++	spi->chip_select[0] = 0;
++#ifndef ENABLE_SENSORS_FPRINT_SECURE
++#ifdef CONFIG_SOC_EXYNOS8890
++	/* set cs pin in fp driver, use only Exynos8890 */
++	/* for use auto cs mode with dualization fp sensor */
++	cs = spi->controller_data;
++
++	if (cs->cs_mode == 1)
++		status = etspi_set_cs_gpio(etspi, cs);
++	else
++		pr_info("%s, spi manual mode(%d)\n", __func__, cs->cs_mode);
++#endif
++
++	status = spi_setup(spi);
++	if (status != 0) {
++		pr_err("%s spi_setup() is failed. status : %d\n",
++			__func__, status);
++		goto etspi_create_failed;
++	}
++#endif
++	etspi->spi_value = 0;
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	etspi->sensortype = SENSOR_UNKNOWN;
++#else
++	/* sensor hw type check */
++	do {
++		status = etspi_type_check(etspi);
++		pr_info("%s type (%u), retry (%d)\n"
++			, __func__, etspi->sensortype, retry);
++	} while (!etspi->sensortype && ++retry < 3);
++
++	if (status == -ENODEV)
++		pr_info("%s type check fail\n", __func__);
++#endif
++
++#if defined(DISABLED_GPIO_PROTECTION)
++	etspi_pin_control(etspi, 0);
++#endif
++
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	etspi->tz_mode = true;
++#endif
++	etspi->reset_count = 0;
++	etspi->interrupt_count = 0;
++	/* If we can allocate a minor number, hook up this device.
++	 * Reusing minors is fine so long as udev or mdev is working.
++	 */
++	mutex_lock(&device_list_lock);
++	minor = find_first_zero_bit(minors, N_SPI_MINORS);
++	if (minor < N_SPI_MINORS) {
++		struct device *dev;
++
++		etspi->devt = MKDEV(ET5XX_MAJOR, (unsigned int)minor);
++		dev = device_create(etspi_class, &spi->dev,
++				etspi->devt, etspi, "esfp0");
++		status = IS_ERR(dev) ? PTR_ERR(dev) : 0;
++	} else {
++		dev_dbg(&spi->dev, "no minor number available!\n");
++		status = -ENODEV;
++	}
++	if (status == 0) {
++		set_bit(minor, minors);
++		list_add(&etspi->device_entry, &device_list);
++	}
++	mutex_unlock(&device_list_lock);
++
++	if (status == 0)
++		spi_set_drvdata(spi, etspi);
++	else
++		goto etspi_create_failed;
++
++	status = fingerprint_register(etspi->fp_device,
++		etspi, fp_attrs, "fingerprint");
++	if (status) {
++		pr_err("%s sysfs register failed\n", __func__);
++		goto etspi_register_failed;
++	}
++
++	status = etspi_set_timer(etspi);
++	if (status)
++		goto etspi_sysfs_failed;
++	etspi_enable_debug_timer();
++	pr_info("%s is successful\n", __func__);
++
++	return status;
++
++etspi_sysfs_failed:
++	fingerprint_unregister(etspi->fp_device, fp_attrs);
++
++etspi_register_failed:
++	device_destroy(etspi_class, etspi->devt);
++etspi_create_failed:
++	etspi_platformUninit(etspi);
++etspi_probe_platformInit_failed:
++	if (g_data == etspi)
++		g_data = NULL;
++etspi_probe_parse_dt_failed:
++	kfree(etspi);
++	pr_err("%s is failed\n", __func__);
++
++	return status;
++}
++
++static void etspi_remove(struct spi_device *spi)
++{
++	struct etspi_data *etspi = spi_get_drvdata(spi);
++
++	pr_info("%s\n", __func__);
++
++	if (etspi != NULL) {
++		etspi_disable_debug_timer();
++		etspi_platformUninit(etspi);
++		if (g_data == etspi)
++			g_data = NULL;
++
++		/* make sure ops on existing fds can abort cleanly */
++		spin_lock_irq(&etspi->spi_lock);
++		etspi->spi = NULL;
++		spi_set_drvdata(spi, NULL);
++		spin_unlock_irq(&etspi->spi_lock);
++
++		/* prevent new opens */
++		mutex_lock(&device_list_lock);
++		fingerprint_unregister(etspi->fp_device, fp_attrs);
++
++		list_del(&etspi->device_entry);
++		device_destroy(etspi_class, etspi->devt);
++		clear_bit(MINOR(etspi->devt), minors);
++		if (etspi->users == 0)
++			kfree(etspi);
++		mutex_unlock(&device_list_lock);
++	}
++}
++
++static int etspi_pm_suspend(struct device *dev)
++{
++#if defined(ENABLE_SENSORS_FPRINT_SECURE)
++#if !defined(CONFIG_TZDEV)
++	int ret = 0;
++#endif
++#endif
++
++	pr_info("%s\n", __func__);
++
++	if (g_data != NULL) {
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++		fpsensor_goto_suspend = 1; /* used by pinctrl_samsung.c */
++#endif
++		etspi_disable_debug_timer();
++
++		if (!g_data->ldo_enabled) {
++#if defined(ENABLE_SENSORS_FPRINT_SECURE)
++#if !defined(CONFIG_TZDEV)
++			ret = exynos_smc(MC_FC_FP_PM_SUSPEND, 0, 0, 0);
++			pr_info("%s: suspend smc ret = %d\n", __func__, ret);
++#endif
++#endif
++		} else {
++#if defined(ENABLE_SENSORS_FPRINT_SECURE)
++#if !defined(CONFIG_TZDEV)
++			ret = exynos_smc(MC_FC_FP_PM_SUSPEND_CS_HIGH, 0, 0, 0);
++			pr_info("%s: suspend_cs_high smc ret = %d\n",
++				__func__, ret);
++#endif
++#endif
++		}
++	}
++	return 0;
++}
++
++static int etspi_pm_resume(struct device *dev)
++{
++	pr_info("%s\n", __func__);
++	if (g_data != NULL) {
++		etspi_enable_debug_timer();
++#if defined(ENABLE_SENSORS_FPRINT_SECURE)
++		if (fpsensor_goto_suspend) {
++			fps_resume_set();
++		}
++#endif
++	}
++	return 0;
++}
++
++static const struct dev_pm_ops etspi_pm_ops = {
++	.suspend = etspi_pm_suspend,
++	.resume = etspi_pm_resume
++};
++
++static const struct of_device_id etspi_match_table[] = {
++	{ .compatible = "etspi,et5xx",},
++	{},
++};
++
++static struct spi_driver etspi_spi_driver = {
++	.driver = {
++		.name =	"egis_fingerprint",
++		.owner = THIS_MODULE,
++		.pm = &etspi_pm_ops,
++		.of_match_table = etspi_match_table
++	},
++	.probe = etspi_probe,
++	.remove = etspi_remove,
++};
++
++/*-------------------------------------------------------------------------*/
++
++static int __init etspi_init(void)
++{
++	int status;
++
++	pr_info("%s\n", __func__);
++
++#if defined(CONFIG_SENSORS_FINGERPRINT_DUALIZATION) \
++		&& defined(CONFIG_SENSORS_VFS7XXX)
++	/* vendor check */
++	pr_info("%s FP_CHECK value (%d)\n", __func__, FP_CHECK);
++	if (FP_CHECK) {
++		pr_err("%s It is not egis sensor\n", __func__);
++		return -ENODEV;
++	}
++#endif
++	/* Claim our 256 reserved device numbers.  Then register a class
++	 * that will key udev/mdev to add/remove /dev nodes.  Last, register
++	 * the driver which manages those device numbers.
++	 */
++	BUILD_BUG_ON(N_SPI_MINORS > 256);
++	status = register_chrdev(ET5XX_MAJOR, "egis_fingerprint", &etspi_fops);
++	if (status < 0) {
++		pr_err("%s register_chrdev error.status:%d\n", __func__,
++				status);
++		return status;
++	}
++
++	etspi_class = class_create("egis_fingerprint");
++	if (IS_ERR(etspi_class)) {
++		pr_err("%s class_create error.\n", __func__);
++		unregister_chrdev(ET5XX_MAJOR, etspi_spi_driver.driver.name);
++		return PTR_ERR(etspi_class);
++	}
++
++	status = spi_register_driver(&etspi_spi_driver);
++	if (status < 0) {
++		pr_err("%s spi_register_driver error.\n", __func__);
++		class_destroy(etspi_class);
++		unregister_chrdev(ET5XX_MAJOR, etspi_spi_driver.driver.name);
++		return status;
++	}
++
++	pr_info("%s is successful\n", __func__);
++
++	return status;
++}
++
++static void __exit etspi_exit(void)
++{
++	pr_info("%s\n", __func__);
++
++	spi_unregister_driver(&etspi_spi_driver);
++	class_destroy(etspi_class);
++	unregister_chrdev(ET5XX_MAJOR, etspi_spi_driver.driver.name);
++}
++
++module_init(etspi_init);
++module_exit(etspi_exit);
++
++MODULE_AUTHOR("Wang YuWei, <robert.wang@egistec.com>");
++MODULE_DESCRIPTION("SPI Interface for ET5XX");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/fingerprint/et5xx-spi_data_transfer.c b/drivers/fingerprint/et5xx-spi_data_transfer.c
+new file mode 100644
+index 000000000..9f587a4eb
+--- /dev/null
++++ b/drivers/fingerprint/et5xx-spi_data_transfer.c
+@@ -0,0 +1,1055 @@
++/*
++ * Copyright (C) 2016 Samsung Electronics. All rights reserved.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * version 2 as published by the Free Software Foundation.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ */
++
++#include <linux/kernel.h>
++#include <linux/uaccess.h>
++#include <linux/delay.h>
++
++#include "et5xx.h"
++
++
++int etspi_io_burst_write_register(struct etspi_data *etspi,
++		struct egis_ioc_transfer *ioc)
++{
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	return 0;
++#else
++	int status = 0;
++	struct spi_message m;
++	struct spi_transfer xfer = {
++		.tx_buf = etspi->buf,
++		.len = ioc->len + 1,
++	};
++
++	if (ioc->len <= 0 || ioc->len + 2 > etspi->bufsiz) {
++		status = -ENOMEM;
++		pr_err("%s error status = %d\n", __func__, status);
++		goto end;
++	}
++
++	memset(etspi->buf, 0, ioc->len + 1);
++	*etspi->buf = OP_REG_W_C;
++	if (copy_from_user(etspi->buf + 1,
++			(const u8 __user *) (uintptr_t) ioc->tx_buf,
++			ioc->len)) {
++		pr_err("%s buffer copy_from_user fail\n", __func__);
++		status = -EFAULT;
++		goto end;
++	}
++	pr_debug("%s tx_buf = %p op = %x reg = %x, len = %d\n", __func__,
++			ioc->tx_buf, *etspi->buf, *(etspi->buf + 1), xfer.len);
++	spi_message_init(&m);
++	spi_message_add_tail(&xfer, &m);
++	status = spi_sync(etspi->spi, &m);
++
++	if (status < 0) {
++		pr_err("%s error status = %d\n", __func__, status);
++		goto end;
++	}
++end:
++	return status;
++#endif
++}
++
++int etspi_io_burst_write_register_backward(struct etspi_data *etspi,
++		struct egis_ioc_transfer *ioc)
++{
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	return 0;
++#else
++	int status = 0;
++	struct spi_message m;
++	struct spi_transfer xfer = {
++		.tx_buf = etspi->buf,
++		.len = ioc->len + 1,
++	};
++
++	if (ioc->len <= 0 || ioc->len + 2 > etspi->bufsiz) {
++		status = -ENOMEM;
++		pr_err("%s error status = %d\n", __func__, status);
++		goto end;
++	}
++
++	memset(etspi->buf, 0, ioc->len + 1);
++	*etspi->buf = OP_REG_W_C_BW;
++	if (copy_from_user(etspi->buf + 1,
++		(const u8 __user *) (uintptr_t)ioc->tx_buf, ioc->len)) {
++		pr_err("%s buffer copy_from_user fail\n", __func__);
++		status = -EFAULT;
++		goto end;
++	}
++	pr_debug("%s tx_buf = %p op = %x reg = %x, len = %d\n", __func__,
++		ioc->tx_buf, *etspi->buf, *(etspi->buf + 1), xfer.len);
++	spi_message_init(&m);
++	spi_message_add_tail(&xfer, &m);
++	status = spi_sync(etspi->spi, &m);
++
++	if (status < 0) {
++		pr_err("%s error status = %d\n", __func__, status);
++		goto end;
++	}
++end:
++	return status;
++#endif
++}
++
++int etspi_io_burst_read_register(struct etspi_data *etspi,
++		struct egis_ioc_transfer *ioc)
++{
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	return 0;
++#else
++	int status = 0;
++	struct spi_message m;
++	struct spi_transfer xfer = {
++		.tx_buf = etspi->buf,
++		.rx_buf = etspi->buf,
++		.len = ioc->len + 2,
++	};
++
++	if (ioc->len <= 0 || ioc->len + 2 > etspi->bufsiz) {
++		status = -ENOMEM;
++		pr_err("%s error status = %d\n", __func__, status);
++		goto end;
++	}
++
++	memset(etspi->buf, 0, xfer.len);
++	*etspi->buf = OP_REG_R_C;
++	if (copy_from_user(etspi->buf + 1,
++			(const u8 __user *) (uintptr_t) ioc->tx_buf, 1)) {
++		pr_err("%s buffer copy_from_user fail\n", __func__);
++		status = -EFAULT;
++		goto end;
++	}
++	pr_debug("%s tx_buf = %p op = %x reg = %x, len = %d\n", __func__,
++			ioc->tx_buf, *etspi->buf, *(etspi->buf + 1), xfer.len);
++	spi_message_init(&m);
++	spi_message_add_tail(&xfer, &m);
++	status = spi_sync(etspi->spi, &m);
++
++	if (status < 0) {
++		status = -ENOMEM;
++		pr_err("%s error status = %d\n", __func__, status);
++		goto end;
++	}
++
++	if (copy_to_user((u8 __user *) (uintptr_t)ioc->rx_buf, etspi->buf + 2,
++				ioc->len)) {
++		status = -EFAULT;
++		pr_err("%s buffer copy_to_user fail status\n", __func__);
++		goto end;
++	}
++end:
++	return status;
++#endif
++}
++
++int etspi_io_burst_read_register_backward(struct etspi_data *etspi,
++		struct egis_ioc_transfer *ioc)
++{
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	return 0;
++#else
++	int status = 0;
++	struct spi_message m;
++	struct spi_transfer xfer = {
++		.tx_buf = etspi->buf,
++		.rx_buf = etspi->buf,
++		.len = ioc->len + 2,
++	};
++
++	if (ioc->len <= 0 || ioc->len + 2 > etspi->bufsiz) {
++		status = -ENOMEM;
++		pr_err("%s error status = %d\n", __func__, status);
++		goto end;
++	}
++
++	memset(etspi->buf, 0, xfer.len);
++	*etspi->buf = OP_REG_R_C_BW;
++	if (copy_from_user(etspi->buf + 1,
++			(const u8 __user *) (uintptr_t)ioc->tx_buf, 1)) {
++		pr_err("%s buffer copy_from_user fail\n", __func__);
++		status = -EFAULT;
++		goto end;
++	}
++	pr_debug("%s tx_buf = %p op = %x reg = %x, len = %d\n", __func__,
++			ioc->tx_buf, *etspi->buf, *(etspi->buf + 1), xfer.len);
++	spi_message_init(&m);
++	spi_message_add_tail(&xfer, &m);
++	status = spi_sync(etspi->spi, &m);
++
++	if (status < 0) {
++		status = -ENOMEM;
++		pr_err("%s error status = %d\n", __func__, status);
++		goto end;
++	}
++
++	if (copy_to_user((u8 __user *) (uintptr_t)ioc->rx_buf, etspi->buf + 2,
++			ioc->len)) {
++		status = -EFAULT;
++		pr_err("%s buffer copy_to_user fail status\n", __func__);
++		goto end;
++	}
++end:
++	return status;
++#endif
++}
++
++int etspi_io_read_registerex(struct etspi_data *etspi, u8 *addr, u8 *buf,
++		u32 len)
++{
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	return 0;
++#else
++	int status = 0;
++	struct spi_message m;
++	struct spi_transfer xfer = {
++		.tx_buf = etspi->buf,
++		.rx_buf = etspi->buf,
++		.len = len + 2,
++	};
++
++	if (len <= 0 || len + 2 > etspi->bufsiz) {
++		status = -ENOMEM;
++		pr_err("%s error status = %d", __func__, status);
++		goto end;
++	}
++
++	memset(etspi->buf, 0, xfer.len);
++	*etspi->buf = OP_REG_R;
++
++	if (copy_from_user(etspi->buf + 1, (const u8 __user *) (uintptr_t) addr
++			, 1)) {
++		pr_err("%s buffer copy_from_user fail\n", __func__);
++		status = -EFAULT;
++		goto end;
++	}
++
++	pr_debug("%s addr = %p op = %x reg = %x len = %d tx = %p, rx = %p",
++			__func__, addr, etspi->buf[0], etspi->buf[1], len,
++			xfer.tx_buf, xfer.rx_buf);
++	spi_message_init(&m);
++	spi_message_add_tail(&xfer, &m);
++	status = spi_sync(etspi->spi, &m);
++	if (status < 0) {
++		pr_err("%s read data error status = %d\n", __func__, status);
++		goto end;
++	}
++
++
++	if (copy_to_user((u8 __user *) (uintptr_t) buf, etspi->buf + 2, len)) {
++		pr_err("%s buffer copy_to_user fail status\n", __func__);
++		status = -EFAULT;
++		goto end;
++	}
++end:
++	return status;
++#endif
++}
++
++/* Read io register */
++int etspi_io_read_register(struct etspi_data *etspi, u8 *addr, u8 *buf)
++{
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	return 0;
++#else
++	int status = 0;
++	struct spi_message m;
++	int read_len = 1;
++
++	u8 val, addrval;
++
++	struct spi_transfer xfer = {
++		.tx_buf = etspi->buf,
++		.rx_buf = etspi->buf,
++		.len = 3,
++	};
++
++	memset(etspi->buf, 0, xfer.len);
++	*etspi->buf = OP_REG_R;
++
++	if (copy_from_user(&addrval, (const u8 __user *) (uintptr_t) addr
++		, read_len)) {
++		pr_err("%s buffer copy_from_user fail\n", __func__);
++		status = -EFAULT;
++		return status;
++	}
++
++	*(etspi->buf + 1) = addrval;
++
++	spi_message_init(&m);
++	spi_message_add_tail(&xfer, &m);
++	status = spi_sync(etspi->spi, &m);
++	if (status < 0) {
++		pr_err("%s read data error status = %d\n", __func__, status);
++		return status;
++	}
++
++	val = *(etspi->buf + 2);
++
++	pr_debug("%s len = %d addr = %x val = %x\n", __func__,
++			read_len, addrval, val);
++
++	if (copy_to_user((u8 __user *) (uintptr_t) buf, &val, read_len)) {
++		pr_err("%s buffer copy_to_user fail status\n", __func__);
++		status = -EFAULT;
++		return status;
++	}
++
++	return status;
++#endif
++}
++
++/* Write data to register */
++int etspi_io_write_register(struct etspi_data *etspi, u8 *buf)
++{
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	return 0;
++#else
++	int status = 0;
++	int write_len = 2;
++	struct spi_message m;
++
++	u8 val[3];
++
++	struct spi_transfer xfer = {
++		.tx_buf = etspi->buf,
++		.len = 3,
++	};
++
++	memset(etspi->buf, 0, xfer.len);
++	*etspi->buf = OP_REG_W;
++
++	if (copy_from_user(val, (const u8 __user *) (uintptr_t) buf,
++			write_len)) {
++		pr_err("%s buffer copy_from_user fail\n", __func__);
++		status = -EFAULT;
++		return status;
++	}
++
++	pr_debug("%s write_len = %d addr = %x data = %x\n", __func__,
++			write_len, val[0], val[1]);
++
++	*(etspi->buf + 1) = val[0];
++	*(etspi->buf + 2) = val[1];
++
++	spi_message_init(&m);
++	spi_message_add_tail(&xfer, &m);
++	status = spi_sync(etspi->spi, &m);
++	if (status < 0) {
++		pr_err("%s read data error status = %d\n", __func__, status);
++		return status;
++	}
++
++	return status;
++#endif
++}
++
++int etspi_write_register(struct etspi_data *etspi, u8 addr, u8 buf)
++{
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	return 0;
++#else
++	int status;
++	int i, buf_size;
++	struct spi_message m;
++
++	u8 tx[] = {OP_REG_W, addr, buf};
++	u8 *tx_buffer = NULL;
++
++	struct spi_transfer xfer = {
++		.rx_buf	= NULL,
++		.len = 3,
++	};
++
++	buf_size = 3;
++	tx_buffer = kzalloc(buf_size*sizeof(u8), GFP_KERNEL | GFP_DMA);
++	if (tx_buffer == NULL)
++		return -ENOMEM;
++	for (i = 0; i < buf_size; i++)
++		tx_buffer[i] = tx[i];
++	xfer.tx_buf = tx_buffer;
++
++	spi_message_init(&m);
++	spi_message_add_tail(&xfer, &m);
++	status = spi_sync(etspi->spi, &m);
++
++	if (status == 0) {
++		DEBUG_PRINT("%s address = %x\n",__func__, addr);
++	} else {
++		pr_err("%s read data error status = %d\n", __func__, status);
++	}
++
++	kfree(tx_buffer);
++	return status;
++#endif
++}
++int etspi_read_register(struct etspi_data *etspi, u8 addr, u8 *buf)
++{
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	return 0;
++#else
++	int status;
++	int i, buf_size;
++	struct spi_message m;
++
++	u8 read_value[] = {OP_REG_R, addr, 0x00};
++	u8 result[] = {0xFF, 0xFF, 0xFF};
++
++	u8 *tx_buffer = NULL;
++	u8 *rx_buffer = NULL;
++
++	struct spi_transfer xfer = {
++		.len = 3,
++	};
++
++	buf_size = 3;
++	tx_buffer = kzalloc(buf_size*sizeof(u8), GFP_KERNEL | GFP_DMA);
++	if (tx_buffer == NULL)
++		return -ENOMEM;
++	rx_buffer = kzalloc(buf_size*sizeof(u8), GFP_KERNEL | GFP_DMA);
++	if (rx_buffer == NULL) {
++		kfree(tx_buffer);
++		return -ENOMEM;
++	}
++	for (i = 0; i < buf_size; i++) {
++		tx_buffer[i] = read_value[i];
++		rx_buffer[i] = result[i];
++	}
++
++	xfer.tx_buf = tx_buffer;
++	xfer.rx_buf = rx_buffer;
++
++	spi_message_init(&m);
++	spi_message_add_tail(&xfer, &m);
++	status = spi_sync(etspi->spi, &m);
++
++	if (status == 0) {
++		*buf = rx_buffer[2];
++		DEBUG_PRINT("%s address = %x result = %x %x\n"
++					__func__, addr, rx_buffer[1], rx_buffer[2]);
++	} else {
++		pr_err("%s read data error status = %d\n", __func__, status);
++	}
++
++	kfree(tx_buffer);
++	kfree(rx_buffer);
++
++	return status;
++#endif
++}
++
++int etspi_io_nvm_read(struct etspi_data *etspi, struct egis_ioc_transfer *ioc)
++{
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	return 0;
++#else
++	int status;
++	int i, buf_size;
++	struct spi_message m;
++
++	u8 addr; /* nvm logical address */
++	u8 buf[] = {OP_NVM_RE, 0x00};
++	u8 *tx_buffer = NULL;
++
++	struct spi_transfer xfer = {
++		.rx_buf	= NULL,
++		.len = 2,
++	};
++
++	buf_size = 2;
++	tx_buffer = kzalloc(buf_size*sizeof(u8), GFP_KERNEL | GFP_DMA);
++	if (tx_buffer == NULL)
++		return -ENOMEM;
++	for (i = 0; i < buf_size; i++)
++		tx_buffer[i] = buf[i];
++	xfer.tx_buf = tx_buffer;
++
++	spi_message_init(&m);
++	spi_message_add_tail(&xfer, &m);
++	status = spi_sync(etspi->spi, &m);
++
++	if (status == 0)
++		DEBUG_PRINT("%s nvm enabled\n", __func__);
++	else
++		pr_err("%s nvm enable error status = %d\n", __func__, status);
++
++	kfree(tx_buffer);
++
++	usleep_range(10, 50);
++
++	if (copy_from_user(&addr, (const u8 __user *) (uintptr_t) ioc->tx_buf
++		, 1)) {
++		pr_err("%s buffer copy_from_user fail\n", __func__);
++		status = -EFAULT;
++		return status;
++	}
++
++	etspi->buf[0] = OP_NVM_ON_R;
++
++	pr_debug("%s logical addr(%x) len(%d)\n", __func__, addr, ioc->len);
++	if ((addr + ioc->len) > MAX_NVM_LEN)
++		return -EINVAL;
++
++	/* transfer to nvm physical address*/
++	etspi->buf[1] = ((addr % 2) ? (addr - 1) : addr) / 2;
++	/* thansfer to nvm physical length */
++	xfer.len = ((ioc->len % 2) ? ioc->len + 1 :
++			(addr % 2 ? ioc->len + 2 : ioc->len)) + 3;
++	if (xfer.len >= LARGE_SPI_TRANSFER_BUFFER) {
++		if ((xfer.len) % DIVISION_OF_IMAGE != 0)
++			xfer.len = xfer.len + (DIVISION_OF_IMAGE -
++					(xfer.len % DIVISION_OF_IMAGE));
++	}
++	xfer.tx_buf = xfer.rx_buf = etspi->buf;
++
++	pr_debug("%s nvm read addr(%d) len(%d) xfer.rx_buf(%p), etspi->buf(%p)\n",
++			__func__, etspi->buf[1],
++			xfer.len, xfer.rx_buf, etspi->buf);
++	spi_message_init(&m);
++	spi_message_add_tail(&xfer, &m);
++	status = spi_sync(etspi->spi, &m);
++	if (status < 0) {
++		pr_err("%s error status = %d\n", __func__, status);
++		return status;
++	}
++
++	if (copy_to_user((u8 __user *) (uintptr_t) ioc->rx_buf, xfer.rx_buf + 3
++			, ioc->len)) {
++		pr_err("%s buffer copy_to_user fail status\n", __func__);
++		status = -EFAULT;
++		return status;
++	}
++
++	return status;
++#endif
++}
++
++int etspi_io_nvm_write(struct etspi_data *etspi, struct egis_ioc_transfer *ioc)
++{
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	return 0;
++#else
++	int status, i, j, len/* physical nvm length */;
++	int buf_size;
++	struct spi_message m;
++	u8 *bufw = NULL;
++	u8 buf[MAX_NVM_LEN + 1] = {OP_NVM_WE, 0x00};
++	u8 addr/* nvm physical addr */;
++	u8 *tx_buffer = NULL;
++
++	struct spi_transfer xfer = {
++		.rx_buf	= NULL,
++		.len = 2,
++	};
++
++	if (ioc->len > (MAX_NVM_LEN + 1))
++		return -EINVAL;
++
++	buf_size = MAX_NVM_LEN+1;
++	tx_buffer = kzalloc(buf_size*sizeof(u8), GFP_KERNEL | GFP_DMA);
++	if (tx_buffer == NULL)
++		return -ENOMEM;
++	for (i = 0; i < buf_size; i++)
++		tx_buffer[i] = buf[i];
++
++	xfer.tx_buf = tx_buffer;
++
++	spi_message_init(&m);
++	spi_message_add_tail(&xfer, &m);
++	status = spi_sync(etspi->spi, &m);
++
++	if (status == 0)
++		DEBUG_PRINT("%s nvm enabled\n", __func__);
++	else
++		pr_err("%s nvm enable error status = %d\n", __func__, status);
++
++	kfree(tx_buffer);
++
++	usleep_range(10, 50);
++
++	pr_debug("%s buf(%p) tx_buf(%p) len(%d)\n", __func__, buf,
++			ioc->tx_buf, ioc->len);
++	if (copy_from_user(buf, (const u8 __user *) (uintptr_t) ioc->tx_buf,
++			ioc->len)) {
++		pr_err("%s buffer copy_from_user fail\n", __func__);
++		status = -EFAULT;
++		return status;
++	}
++
++	if ((buf[0] + (ioc->len - 1)) > MAX_NVM_LEN)
++		return -EINVAL;
++	if ((buf[0] % 2) || ((ioc->len - 1) % 2)) {
++		/* TODO: add non alignment handling */
++		pr_err("%s can't handle address alignment issue. %d %d\n",
++				__func__, buf[0], ioc->len);
++		return -EINVAL;
++	}
++
++	bufw = kzalloc(NVM_WRITE_LENGTH, GFP_KERNEL | GFP_DMA);
++	/*TODO: need to dynamic assign nvm length*/
++	if (bufw == NULL) {
++		status = -ENOMEM;
++		pr_err("%s bufw kmalloc error\n", __func__);
++		return status;
++	}
++	xfer.tx_buf = xfer.rx_buf = bufw;
++	xfer.len = NVM_WRITE_LENGTH;
++
++	len = (ioc->len - 1) / 2;
++	pr_debug("%s nvm write addr(%d) len(%d) xfer.tx_buf(%p), etspi->buf(%p)\n",
++			__func__, buf[0], len, xfer.tx_buf, etspi->buf);
++	for (i = 0, addr = buf[0] / 2/* thansfer to nvm physical length */;
++			i < len; i++) {
++		bufw[0] = OP_NVM_ON_W;
++		bufw[1] = addr++;
++		bufw[2] = buf[i * 2 + 1];
++		bufw[3] = buf[i * 2 + 2];
++		memset(bufw + 4, 1, NVM_WRITE_LENGTH - 4);
++
++		pr_debug("%s write transaction (%d): %x %x %x %x\n",
++				__func__, i,
++				bufw[0], bufw[1], bufw[2], bufw[3]);
++		spi_message_init(&m);
++		spi_message_add_tail(&xfer, &m);
++		status = spi_sync(etspi->spi, &m);
++		if (status < 0) {
++			pr_err("%s error status = %d\n", __func__, status);
++			goto end;
++		}
++		for (j = 0; j < NVM_WRITE_LENGTH - 4; j++) {
++			if (bufw[4 + j] == 0) {
++				pr_debug("%s nvm write ready(%d)\n",
++						__func__, j);
++				break;
++			}
++			if (j == NVM_WRITE_LENGTH - 5) {
++				pr_err("%s nvm write fail(timeout)\n",
++						__func__);
++				status = -EIO;
++				goto end;
++			}
++		}
++	}
++end:
++	kfree(bufw);
++	return status;
++#endif
++}
++
++int etspi_nvm_read(struct etspi_data *etspi, struct egis_ioc_transfer *ioc)
++{
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	return 0;
++#else
++	int status;
++	int i, buf_size;
++	struct spi_message m;
++
++	u8 addr; /* nvm logical address */
++	u8 buf[] = {OP_NVM_RE, 0x00};
++	u8 *tx_buffer = NULL;
++
++	struct spi_transfer xfer = {
++		.rx_buf	= NULL,
++		.len = 2,
++	};
++
++	buf_size = 2;
++	tx_buffer = kzalloc(buf_size*sizeof(u8), GFP_KERNEL | GFP_DMA);
++	if (tx_buffer == NULL)
++		return -ENOMEM;
++	for (i = 0; i < buf_size; i++)
++		tx_buffer[i] = buf[i];
++
++	xfer.tx_buf = tx_buffer;
++
++	spi_message_init(&m);
++	spi_message_add_tail(&xfer, &m);
++	status = spi_sync(etspi->spi, &m);
++
++	if (status == 0)
++		DEBUG_PRINT("%s nvm enabled\n", __func__);
++	else
++		pr_err("%s nvm enable error status = %d\n", __func__, status);
++
++	kfree(tx_buffer);
++
++	usleep_range(10, 50);
++
++	addr = ioc->tx_buf[0];
++
++	etspi->buf[0] = OP_NVM_ON_R;
++
++	pr_debug("%s logical addr(%x) len(%d)\n", __func__, addr, ioc->len);
++	if ((addr + ioc->len) > MAX_NVM_LEN)
++		return -EINVAL;
++
++	/* transfer to nvm physical address*/
++	etspi->buf[1] = ((addr % 2) ? (addr - 1) : addr) / 2;
++	/* thansfer to nvm physical length */
++	xfer.len = ((ioc->len % 2) ? ioc->len + 1 :
++			(addr % 2 ? ioc->len + 2 : ioc->len)) + 3;
++	if (xfer.len >= LARGE_SPI_TRANSFER_BUFFER) {
++		if ((xfer.len) % DIVISION_OF_IMAGE != 0)
++			xfer.len = xfer.len + (DIVISION_OF_IMAGE -
++					(xfer.len % DIVISION_OF_IMAGE));
++	}
++	xfer.tx_buf = xfer.rx_buf = etspi->buf;
++
++	pr_debug("%s nvm read addr(%d) len(%d) xfer.rx_buf(%p), etspi->buf(%p)\n",
++			__func__, etspi->buf[1],
++			xfer.len, xfer.rx_buf, etspi->buf);
++	spi_message_init(&m);
++	spi_message_add_tail(&xfer, &m);
++	status = spi_sync(etspi->spi, &m);
++	if (status < 0) {
++		pr_err("%s error status = %d\n", __func__, status);
++		return status;
++	}
++
++	if (memcpy((u8 __user *) (uintptr_t) ioc->rx_buf, xfer.rx_buf + 3,
++			ioc->len)) {
++		pr_err("%s buffer copy_to_user fail status\n", __func__);
++		status = -EFAULT;
++		return status;
++	}
++
++	return status;
++#endif
++}
++int etspi_io_nvm_writeex(struct etspi_data *etspi,
++		struct egis_ioc_transfer *ioc)
++{
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	return 0;
++#else
++	int status, i, j, len/* physical nvm length */, wlen;
++	int buf_size;
++	struct spi_message m;
++	u8 *bufw = NULL;
++	u8 bufr[MAX_NVM_LEN + 3];
++	u8 buf[MAX_NVM_LEN + 3] = {OP_NVM_WE, 0x00};
++	u8 addr/* nvm physical addr */, *tmp = NULL;
++	u8 *tx_buffer = NULL;
++	struct egis_ioc_transfer r;
++
++	struct spi_transfer xfer = {
++		.rx_buf	= NULL,
++		.len = 2,
++	};
++
++	pr_debug("%s buf(%p) tx_buf(%p) len(%d)\n", __func__,
++			buf, ioc->tx_buf, ioc->len);
++	if (copy_from_user(buf, (const u8 __user *) (uintptr_t) ioc->tx_buf
++		, ioc->len)) {
++		pr_err("%s buffer copy_from_user fail\n", __func__);
++		status = -EFAULT;
++		return status;
++	}
++
++	if ((buf[0] + (ioc->len - 3)) > MAX_NVM_LEN)
++		return -EINVAL;
++	if ((buf[0] % 2) || ((ioc->len - 3) % 2)) {
++		/* address non-alignment handling */
++		pr_debug("%s handle address alignment issue. %d %d\n",
++				__func__, buf[0], ioc->len);
++
++		r.tx_buf = r.rx_buf = bufr;
++		r.len = ioc->len;
++		if (buf[0] % 2) {
++			r.tx_buf[0] = buf[0] - 1;
++			r.len = ioc->len % 2 ? r.len + 1 : r.len + 2;
++		} else {
++			if (ioc->len % 2)
++				r.len++;
++		}
++		pr_debug("%s fixed address alignment issue. %d %d\n",
++				__func__, r.tx_buf[0], r.len);
++		etspi_nvm_read(etspi, &r);
++
++		tmp = bufr;
++		if (buf[0] % 2)
++			tmp++;
++		memcpy(tmp, buf, ioc->len);
++	}
++
++	buf[0] = OP_NVM_WE;
++
++	buf_size = MAX_NVM_LEN+1;
++	tx_buffer = kzalloc(buf_size*sizeof(u8), GFP_KERNEL | GFP_DMA);
++	if (tx_buffer == NULL)
++		return -ENOMEM;
++	for (i = 0; i < buf_size; i++)
++		tx_buffer[i] = buf[i];
++	xfer.tx_buf = tx_buffer;
++
++	spi_message_init(&m);
++	spi_message_add_tail(&xfer, &m);
++	status = spi_sync(etspi->spi, &m);
++
++	if (status == 0)
++		DEBUG_PRINT("%s nvm enabled\n", __func__);
++	else
++		pr_err("%s nvm enable error status = %d\n", __func__, status);
++
++	kfree(tx_buffer);
++
++	usleep_range(10, 50);
++
++	wlen = *(u16 *)(buf + 1);
++	pr_debug("%s wlen(%d)\n", __func__, wlen);
++	if (wlen > 8192)
++		wlen = 8196;
++	bufw = kzalloc(wlen, GFP_KERNEL | GFP_DMA);
++	if (bufw == NULL) {
++		status = -ENOMEM;
++		pr_err("%s bufw kmalloc error\n", __func__);
++		return status;
++	}
++	xfer.tx_buf = xfer.rx_buf = bufw;
++	xfer.len = wlen;
++
++	if ((buf[0] % 2) || ((ioc->len - 3) % 2)) {
++		memcpy(buf, bufr, r.len);
++		ioc->len = r.len;
++	}
++	len = (ioc->len - 3) / 2;
++	pr_debug("%s nvm write addr(%d) len(%d) xfer.tx_buf(%p), etspi->buf(%p), wlen(%d)\n",
++			 __func__, buf[0], len, xfer.tx_buf, etspi->buf, wlen);
++	for (i = 0, addr = buf[0] / 2/* thansfer to nvm physical length */;
++			i < len; i++) {
++		bufw[0] = OP_NVM_ON_W;
++		bufw[1] = addr++;
++		bufw[2] = buf[i * 2 + 3];
++		bufw[3] = buf[i * 2 + 4];
++		memset(bufw + 4, 1, wlen - 4);
++
++		pr_debug("%s write transaction (%d): %x %x %x %x\n",
++				__func__, i,
++				bufw[0], bufw[1], bufw[2], bufw[3]);
++		spi_message_init(&m);
++		spi_message_add_tail(&xfer, &m);
++		status = spi_sync(etspi->spi, &m);
++		if (status < 0) {
++			pr_err("%s error status = %d\n", __func__, status);
++			goto end;
++		}
++		for (j = 0; j < wlen - 4; j++) {
++			if (bufw[4 + j] == 0) {
++				pr_debug("%s nvm write ready(%d)\n",
++						__func__, j);
++				break;
++			}
++			if (j == wlen - 5) {
++				pr_err("%s nvm write fail(timeout)\n",
++						__func__);
++				status = -EIO;
++				goto end;
++			}
++		}
++	}
++end:
++	kfree(bufw);
++	return status;
++#endif
++}
++
++int etspi_io_nvm_off(struct etspi_data *etspi, struct egis_ioc_transfer *ioc)
++{
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	return 0;
++#else
++	int status;
++	int i, buf_size;
++	struct spi_message m;
++
++	u8 buf[] = {OP_NVM_OFF, 0x00};
++	u8 *tx_buffer = NULL;
++
++	struct spi_transfer xfer = {
++		.rx_buf	= NULL,
++		.len = 2,
++	};
++
++	buf_size = 2;
++	tx_buffer = kzalloc(buf_size*sizeof(u8), GFP_KERNEL | GFP_DMA);
++	if (tx_buffer == NULL)
++		return -ENOMEM;
++	for (i = 0; i < buf_size; i++)
++		tx_buffer[i] = buf[i];
++	xfer.tx_buf = tx_buffer;
++
++	spi_message_init(&m);
++	spi_message_add_tail(&xfer, &m);
++	status = spi_sync(etspi->spi, &m);
++
++	if (status == 0)
++		DEBUG_PRINT("%s nvm disabled\n", __func__);
++	else
++		pr_err("%s nvm disable error status = %d\n", __func__, status);
++
++	kfree(tx_buffer);
++	return status;
++#endif
++}
++int etspi_io_vdm_read(struct etspi_data *etspi, struct egis_ioc_transfer *ioc)
++{
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	return 0;
++#else
++	int status;
++	struct spi_message m;
++	u8 *buf = NULL;
++
++	struct spi_transfer xfer = {
++		.tx_buf = NULL,
++		.rx_buf = NULL,
++		.len = ioc->len + 1,
++	};
++
++	if (xfer.len >= LARGE_SPI_TRANSFER_BUFFER) {
++		if ((xfer.len) % DIVISION_OF_IMAGE != 0)
++			xfer.len = xfer.len + (DIVISION_OF_IMAGE -
++					(xfer.len % DIVISION_OF_IMAGE));
++	}
++
++	buf = kzalloc(xfer.len, GFP_KERNEL | GFP_DMA);
++
++	if (buf == NULL)
++		return -ENOMEM;
++
++	xfer.tx_buf = xfer.rx_buf = buf;
++	buf[0] = OP_VDM_R;
++
++	pr_debug("%s len = %d, xfer.len = %d, buf = %p, rx_buf = %p\n",
++			__func__, ioc->len, xfer.len, buf, ioc->rx_buf);
++
++	spi_message_init(&m);
++	spi_message_add_tail(&xfer, &m);
++	status = spi_sync(etspi->spi, &m);
++	if (status < 0) {
++		pr_err("%s read data error status = %d\n", __func__, status);
++		goto end;
++	}
++
++	if (copy_to_user((u8 __user *) (uintptr_t) ioc->rx_buf, buf + 1,
++			ioc->len)) {
++		pr_err("%s buffer copy_to_user fail status\n", __func__);
++		status = -EFAULT;
++	}
++end:
++	kfree(buf);
++	return status;
++#endif
++}
++
++int etspi_io_vdm_write(struct etspi_data *etspi, struct egis_ioc_transfer *ioc)
++{
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	return 0;
++#else
++	int status;
++	struct spi_message m;
++	u8 *buf = NULL;
++
++	struct spi_transfer xfer = {
++		.tx_buf = NULL,
++		.rx_buf = NULL,
++		.len = ioc->len + 1,
++	};
++
++	if (xfer.len >= LARGE_SPI_TRANSFER_BUFFER) {
++		if ((xfer.len) % DIVISION_OF_IMAGE != 0)
++			xfer.len = xfer.len + (DIVISION_OF_IMAGE -
++					(xfer.len % DIVISION_OF_IMAGE));
++	}
++
++	buf = kzalloc(xfer.len, GFP_KERNEL | GFP_DMA);
++	if (buf == NULL)
++		return -ENOMEM;
++
++	if (copy_from_user((u8 __user *) (uintptr_t) buf + 1, ioc->tx_buf,
++			ioc->len)) {
++		pr_err("buffer copy_from_user fail status\n");
++		status = -EFAULT;
++		goto end;
++	}
++
++	xfer.tx_buf = xfer.rx_buf = buf;
++	buf[0] = OP_VDM_W;
++
++	pr_debug("%s len = %d, xfer.len = %d, buf = %p, tx_buf = %p\n",
++			 __func__, ioc->len, xfer.len, buf, ioc->tx_buf);
++
++	spi_message_init(&m);
++	spi_message_add_tail(&xfer, &m);
++	status = spi_sync(etspi->spi, &m);
++
++	if (status < 0)
++		pr_err("%s read data error status = %d\n", __func__, status);
++end:
++	kfree(buf);
++	return status;
++#endif
++}
++
++int etspi_io_get_frame(struct etspi_data *etspi, u8 *fr, u32 size)
++{
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	return 0;
++#else
++	int status;
++	struct spi_message m;
++	u8 *buf = NULL;
++
++	struct spi_transfer xfer = {
++		.tx_buf = NULL,
++		.rx_buf = NULL,
++		.len = size + 1,
++	};
++
++	if (xfer.len >= LARGE_SPI_TRANSFER_BUFFER) {
++		if ((xfer.len) % DIVISION_OF_IMAGE != 0)
++			xfer.len = xfer.len + (DIVISION_OF_IMAGE -
++					(xfer.len % DIVISION_OF_IMAGE));
++	}
++
++	buf = kzalloc(xfer.len, GFP_KERNEL | GFP_DMA);
++
++	if (buf == NULL)
++		return -ENOMEM;
++
++	xfer.tx_buf = xfer.rx_buf = buf;
++	buf[0] = OP_IMG_R;
++
++	pr_debug("%s size = %d, xfer.len = %d, buf = %p, fr = %p\n", __func__,
++		size, xfer.len, buf, fr);
++
++	spi_message_init(&m);
++	spi_message_add_tail(&xfer, &m);
++	status = spi_sync(etspi->spi, &m);
++	if (status < 0) {
++		pr_err("%s read data error status = %d\n", __func__, status);
++		goto end;
++	}
++
++	if (copy_to_user((u8 __user *) (uintptr_t) fr, buf + 1, size)) {
++		pr_err("%s buffer copy_to_user fail status\n", __func__);
++		status = -EFAULT;
++	}
++end:
++	kfree(buf);
++	return status;
++#endif
++}
+diff --git a/drivers/fingerprint/et5xx.h b/drivers/fingerprint/et5xx.h
+new file mode 100644
+index 000000000..fef9ebb72
+--- /dev/null
++++ b/drivers/fingerprint/et5xx.h
+@@ -0,0 +1,294 @@
++/*
++ * Copyright (C) 2016 Samsung Electronics. All rights reserved.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * version 2 as published by the Free Software Foundation.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ */
++
++#ifndef _ET5XX_LINUX_DIRVER_H_
++#define _ET5XX_LINUX_DIRVER_H_
++
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++#define FEATURE_SPI_WAKELOCK
++#endif /* CONFIG_SEC_FACTORY */
++
++#include <linux/module.h>
++#include <linux/spi/spi.h>
++
++#include <linux/platform_data/spi-s3c64xx.h>
++#include <linux/gpio/consumer.h>
++#include <linux/pm_wakeup.h>
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++#include <linux/clk.h>
++#include <linux/pm_runtime.h>
++#include <linux/spi/spidev.h>
++#include <linux/of.h>
++#include <linux/of_device.h>
++#include <linux/of_dma.h>
++#if defined(CONFIG_SECURE_OS_BOOSTER_API)
++#if defined(CONFIG_SOC_EXYNOS8890) || defined(CONFIG_SOC_EXYNOS7870) \
++	|| defined(CONFIG_SOC_EXYNOS7880) || defined(CONFIG_SOC_EXYNOS7570) \
++	|| defined(CONFIG_SOC_EXYNOS7885) || defined(CONFIG_SOC_EXYNOS9810)
++#include <soc/samsung/secos_booster.h>
++#else
++#include <mach/secos_booster.h>
++#endif
++#elif defined(CONFIG_TZDEV_BOOST)
++#include <../drivers/misc/tzdev/tz_boost.h>
++#endif
++
++struct sec_spi_info {
++	int		port;
++	unsigned long	speed;
++};
++#endif
++
++/*
++ * This feature is temporary for exynos AP only.
++ * It's for control GPIO config on enabled TZ before enable GPIO protection.
++ * If it's still defined this feature after enable GPIO protection,
++ * it will be happened kernel panic
++ * So it should be un-defined after enable GPIO protection
++ */
++#undef DISABLED_GPIO_PROTECTION
++/*#define ET5XX_SPI_DEBUG*/
++
++#ifdef ET5XX_SPI_DEBUG
++#define DEBUG_PRINT(fmt, args...) pr_err(fmt, ## args)
++#else
++#define DEBUG_PRINT(fmt, args...)
++#endif
++
++#define VENDOR						"EGISTEC"
++#define CHIP_ID						"ET5XX"
++
++/* assigned */
++#define ET5XX_MAJOR					152
++/* ... up to 256 */
++#define N_SPI_MINORS					32
++
++#define OP_REG_R						0x20
++#define OP_REG_R_C						0x22
++#define OP_REG_R_C_BW					0x23
++#define OP_REG_W						0x24
++#define OP_REG_W_C						0x26
++#define OP_REG_W_C_BW					0x27
++#define OP_NVM_ON_R						0x40
++#define OP_NVM_ON_W						0x42
++#define OP_NVM_RE						0x44
++#define OP_NVM_WE						0x46
++#define OP_NVM_OFF						0x48
++#define OP_IMG_R						0x50
++#define OP_VDM_R						0x60
++#define OP_VDM_W						0x62
++#define BITS_PER_WORD					8
++
++#define SLOW_BAUD_RATE					12500000
++
++#define DRDY_IRQ_ENABLE					1
++#define DRDY_IRQ_DISABLE				0
++
++#define ET5XX_INT_DETECTION_PERIOD			10
++#define ET5XX_DETECTION_THRESHOLD			10
++
++#define FP_REGISTER_READ				0x01
++#define FP_REGISTER_WRITE				0x02
++#define FP_GET_ONE_IMG					0x03
++#define FP_SENSOR_RESET					0x04
++#define FP_POWER_CONTROL				0x05
++#define FP_SET_SPI_CLOCK				0x06
++#define FP_RESET_SET					0x07
++#define FP_REGISTER_BREAD				0x20
++#define FP_REGISTER_BWRITE				0x21
++#define FP_REGISTER_MREAD				0x22
++#define FP_REGISTER_MWRITE				0x23
++#define FP_REGISTER_BREAD_BACKWARD		0x24
++#define FP_REGISTER_BWRITE_BACKWARD		0x25
++#define FP_VDM_READ						0x30
++#define FP_VDM_WRITE					0x31
++#define FP_NVM_READ						0X40
++#define FP_NVM_WRITE					0x41
++#define FP_NVM_OFF						0x42
++#define FP_NVM_WRITEEX					0x43
++
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++#define FP_DISABLE_SPI_CLOCK				0x10
++#define FP_CPU_SPEEDUP					0x11
++#define FP_SET_SENSOR_TYPE				0x14
++/* Do not use ioctl number 0x15 */
++#define FP_SET_LOCKSCREEN				0x16
++#define FP_SET_WAKE_UP_SIGNAL				0x17
++#endif
++#define FP_POWER_CONTROL_ET5XX				0x18
++#define FP_SENSOR_ORIENT				0x19
++#define FP_SPI_VALUE					0x1a
++#define FP_IOCTL_RESERVED_01				0x1b
++#define FP_IOCTL_RESERVED_02				0x1c
++
++
++
++/* trigger signal initial routine */
++#define INT_TRIGGER_INIT				0xa4
++/* trigger signal close routine */
++#define INT_TRIGGER_CLOSE				0xa5
++/* read trigger status */
++#define INT_TRIGGER_READ				0xa6
++/* polling trigger status */
++#define INT_TRIGGER_POLLING				0xa7
++/* polling abort */
++#define INT_TRIGGER_ABORT				0xa8
++/* Sensor Registers */
++#define FDATA_ET5XX_ADDR				0x00
++#define FSTATUS_ET5XX_ADDR				0x01
++/* Detect Define */
++#define FRAME_READY_MASK				0x01
++
++#define SHIFT_BYTE_OF_IMAGE 0
++#define DIVISION_OF_IMAGE 4
++#define LARGE_SPI_TRANSFER_BUFFER	64
++#define MAX_NVM_LEN (32 * 2) /* NVM length in bytes (32 * 16 bits internally) */
++#define NVM_WRITE_LENGTH 4096
++#define DETECT_ADM 1
++
++struct egis_ioc_transfer {
++	u8 *tx_buf;
++	u8 *rx_buf;
++
++	__u32 len;
++	__u32 speed_hz;
++
++	__u16 delay_usecs;
++	__u8 bits_per_word;
++	__u8 cs_change;
++	__u8 opcode;
++	__u8 pad[3];
++};
++
++/*
++ *	If platform is 32bit and kernel is 64bit
++ *	We will alloc egis_ioc_transfer for 64bit and 32bit
++ *	We use ioc_32(32bit) to get data from user mode.
++ *	Then copy the ioc_32 to ioc(64bit).
++ */
++#ifdef CONFIG_SENSORS_FINGERPRINT_32BITS_PLATFORM_ONLY
++struct egis_ioc_transfer_32 {
++	__u32 tx_buf;
++	__u32 rx_buf;
++	__u32 len;
++	__u32 speed_hz;
++	__u16 delay_usecs;
++	__u8 bits_per_word;
++	__u8 cs_change;
++	__u8 opcode;
++	__u8 pad[3];
++};
++#endif
++
++#define EGIS_IOC_MAGIC			'k'
++#define EGIS_MSGSIZE(N) \
++	((((N)*(sizeof(struct egis_ioc_transfer))) < (1 << _IOC_SIZEBITS)) \
++		? ((N)*(sizeof(struct egis_ioc_transfer))) : 0)
++#define EGIS_IOC_MESSAGE(N) _IOW(EGIS_IOC_MAGIC, 0, char[EGIS_MSGSIZE(N)])
++
++struct etspi_data {
++	dev_t devt;
++	spinlock_t spi_lock;
++	struct spi_device *spi;
++	struct list_head device_entry;
++
++	/* buffer is NULL unless this device is open (users > 0) */
++	struct mutex buf_lock;
++	unsigned int users;
++	u8 *buf;/* tx buffer for sensor register read/write */
++	unsigned int bufsiz; /* MAX size of tx and rx buffer */
++	struct gpio_desc *drdy_gpiod;	/* DRDY GPIO (gpiod descriptor) */
++	struct gpio_desc *sleep_gpiod;	/* Sleep/Wakeup GPIO (gpiod descriptor) */
++	struct gpio_desc *ldo_gpiod;	/* Ldo GPIO (gpiod descriptor, optional) */
++	int drdy_irq;
++#ifndef ENABLE_SENSORS_FPRINT_SECURE
++#ifdef CONFIG_SOC_EXYNOS8890
++	/* set cs pin in fp driver, use only Exynos8890 */
++	/* for use auto cs mode with dualization fp sensor */
++	unsigned int cs_gpio;
++#endif
++#endif
++	struct pinctrl *p;
++	struct pinctrl_state *pins_poweron;
++	struct pinctrl_state *pins_poweroff;
++
++	unsigned int spi_cs;	/* spi cs pin <temporary gpio setting> */
++
++	unsigned int drdy_irq_flag;	/* irq flag */
++	bool ldo_onoff;
++
++	/* For polling interrupt */
++	int int_count;
++	struct timer_list timer;
++	struct work_struct work_debug;
++	struct workqueue_struct *wq_dbg;
++	struct timer_list dbg_timer;
++	int sensortype;
++	u32 spi_value;
++	struct device *fp_device;
++#ifdef ENABLE_SENSORS_FPRINT_SECURE
++	bool enabled_clk;
++#ifdef FEATURE_SPI_WAKELOCK
++	struct wakeup_source *fp_spi_lock;
++#endif
++#endif
++	unsigned int orient;
++	struct wakeup_source *fp_signal_lock;
++	bool tz_mode;
++	int detect_period;
++	int detect_threshold;
++	bool finger_on;
++	const char *chipid;
++	bool ldo_enabled;
++	int reset_count;
++	int interrupt_count;
++};
++
++int etspi_io_burst_read_register(struct etspi_data *etspi,
++		struct egis_ioc_transfer *ioc);
++int etspi_io_burst_read_register_backward(struct etspi_data *etspi,
++		struct egis_ioc_transfer *ioc);
++int etspi_io_burst_write_register(struct etspi_data *etspi,
++		struct egis_ioc_transfer *ioc);
++int etspi_io_burst_write_register_backward(struct etspi_data *etspi,
++		struct egis_ioc_transfer *ioc);
++int etspi_io_read_register(struct etspi_data *etspi,
++		u8 *addr, u8 *buf);
++int etspi_io_read_registerex(struct etspi_data *etspi,
++		u8 *addr, u8 *buf, u32 len);
++int etspi_io_write_register(struct etspi_data *etspi,
++		u8 *buf);
++int etspi_read_register(struct etspi_data *etspi,
++		u8 addr, u8 *buf);
++int etspi_write_register(struct etspi_data *etspi,
++		u8 addr, u8 buf);
++int etspi_io_nvm_read(struct etspi_data *etspi,
++		struct egis_ioc_transfer *ioc);
++int etspi_io_nvm_write(struct etspi_data *etspi,
++		struct egis_ioc_transfer *ioc);
++int etspi_io_nvm_writeex(struct etspi_data *etspi,
++		struct egis_ioc_transfer *ioc);
++int etspi_io_nvm_off(struct etspi_data *etspi,
++		struct egis_ioc_transfer *ioc);
++int etspi_io_vdm_read(struct etspi_data *etspi,
++		struct egis_ioc_transfer *ioc);
++int etspi_io_vdm_write(struct etspi_data *etspi,
++		struct egis_ioc_transfer *ioc);
++int etspi_io_get_frame(struct etspi_data *etspi, u8 *frame, u32 size);
++
++extern int fingerprint_register(struct device *dev, void *drvdata,
++	struct device_attribute *attributes[], char *name);
++extern void fingerprint_unregister(struct device *dev,
++	struct device_attribute *attributes[]);
++
++#endif

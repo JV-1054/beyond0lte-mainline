@@ -1,0 +1,25 @@
+diff --git a/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts b/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+index da0160fb..5731a39 100644
+--- a/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
++++ b/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+@@ -550,7 +550,19 @@
+ 
+ 		samsung,sysreg = <&sysreg_peric0 0x1000>;
+ 		samsung,mode = <USI_MODE_SPI>;
+-		status = "okay";
++		/* V13 (CI #102) panicked with a synchronous external abort at
++		 * exynos_usi_configure+0x11c reading USI_CON (0x104500c4) even
++		 * after clk_bulk_prepare_enable() had succeeded: the USI00 gate
++		 * write lands but the block still reads dead (cmu_peric0 printed
++		 * "could not enable bus clock bus; err = -2" in the same boot).
++		 * The stock 4.14 DT has no USI wrapper here at all (three
++		 * sibling protocol nodes at 0x10450000, vendor samsung,usi-*-v2
++		 * handling inside the drivers).  Disable the node while the
++		 * exec/DECON bisect runs; the ET523/USI00 clock puzzle gets
++		 * root-caused against the stock kernel and the stock DTBO.
++		 * Structural fixes (placement under &soc, samsung,mode) stay
++		 * so re-enabling is a one-line change. */
++		status = "disabled";
+ 
+ 		spi1: spi@10450000 {
+ 			compatible = "samsung,exynos850-spi";
