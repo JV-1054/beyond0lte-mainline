@@ -249,45 +249,46 @@ sync
 #
 # It takes three things, and all three have to be there:
 #   - the boot args ask for it: handoff=download
-#   - the kernel published the modes: the reboot-mode sysfs file
+#   - the kernel published the modes: /sys/class/reboot-mode/.../modes
 #   - the helper that can pass a command string: /bin/reboot-cmd
 # BusyBox's reboot cannot pass a command, which is why the helper
 # exists.
-#
-# The sysfs file is not called "modes". The driver registers the
-# attribute as "reboot_modes" (DEVICE_ATTR_RO(reboot_modes) in
-# drivers/power/reset/reboot-mode.c) inside a class device named after
-# the driver, so the path is:
-#     /sys/class/reboot-mode/syscon-reboot-mode/reboot_modes
-# Looking for ".../modes" finds nothing, and the hand-off never arms.
-MODES=
-for m in /sys/class/reboot-mode/*/reboot_modes \
-         /sys/class/reboot-mode/*/modes; do
-  if [ -r "$m" ]; then
-    MODES=$m
-    break
-  fi
-done
 HANDOFF=none
+HANDOFF_WHY="no request on the command line"
+MODES=/sys/class/reboot-mode/syscon-reboot-mode/modes
 if grep -qs 'handoff=download' /proc/cmdline 2>/dev/null; then
-  if [ -n "$MODES" ] && grep -qw download "$MODES" 2>/dev/null; then
+  if [ -r "$MODES" ] && grep -qw download "$MODES" 2>/dev/null; then
     if [ -x /bin/reboot-cmd ]; then
       HANDOFF=download
+      HANDOFF_WHY="armed"
     else
-      echo "HANDOFF: reboot helper missing" > "$OUT" 2>/dev/null
+      HANDOFF_WHY="the reboot helper is missing"
     fi
-  elif [ -z "$MODES" ]; then
-    echo "HANDOFF: no reboot mode file published" > "$OUT" 2>/dev/null
   else
-    echo "HANDOFF: reboot modes not published" > "$OUT" 2>/dev/null
+    HANDOFF_WHY="the kernel published no download mode"
   fi
 fi
-echo "HANDOFF: $HANDOFF" > "$OUT" 2>/dev/null
+echo "HANDOFF: $HANDOFF ($HANDOFF_WHY)" > "$OUT" 2>/dev/null
 
 n=0
 while true; do
   n=$((n+1))
   echo "ALIVE $n" > "$OUT" 2>/dev/null
+  # The reason, on every beat: the console keeps the last lines only,
+  # so a one-off line at boot is gone by the time anybody looks.
+  echo "HANDOFF: $HANDOFF ($HANDOFF_WHY)" > "$OUT" 2>/dev/null
+  # Every tenth beat, the details of why: the command line the kernel
+  # actually got, the modes the reboot driver published, and what the
+  # kernel said about them.
+  if [ $((n % 10)) -eq 0 ]; then
+    {
+      echo "--- status ---"
+      echo "CMD: $(cat /proc/cmdline 2>/dev/null)"
+      echo "MODES: $(cat "$MODES" 2>/dev/null || echo '(absent)')"
+      echo "RBM: $(ls /sys/class/reboot-mode 2>/dev/null | tr '\n' ' ')"
+      echo "DM: $(dmesg 2>/dev/null | grep -i -E 'reboot-mode|reboot mode|syscon' | tail -n 3 | tr '\n' '|')"
+    } > "$OUT" 2>/dev/null
+  fi
   [ -n "$LOG" ] && sync
   # Give the kernel time to settle, then hand over. Thirty beats are
   # two and a half minutes: long enough that the whole boot is done,
