@@ -56,6 +56,10 @@ CMDLINE = (
     " printk.devkmsg=on"
     " pause_on_oops=1"
     " s3c2410_wdt.tmr_atboot=0"
+    # The bootloader gives the kernel this command line, not the device
+    # tree's bootargs, so the hand-off request has to be made here to
+    # survive the handover.
+    " handoff=download"
 )
 BOOT_PARTITION_SIZE = 57_671_680  # SM-G970F boot partition, measured
 SIZE_MARGIN = 2 * 1024 * 1024     # keep 2 MiB headroom, as upstream packager
