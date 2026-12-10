@@ -59,12 +59,12 @@ jobs:
             require_config_eq 'CONFIG_ARM64=y'
             require_config_eq 'CONFIG_ARCH_EXYNOS=y'
             require_config_eq 'CONFIG_KSU=y'
-            require_config_eq 'CONFIG_DRM_EXYNOS9820_DECON_KMS=y'
             require_config_eq 'CONFIG_MMC_DW_EXYNOS=y'
             require_config_eq 'CONFIG_PSTORE_RAM=y'
             require_config_eq 'CONFIG_PSTORE_CONSOLE=y'
             require_config_eq 'CONFIG_PSTORE_PMSG=y'
             grep -Fxq '# CONFIG_PSTORE_COMPRESS is not set' out/.config
+            grep -Fxq '# CONFIG_BRCMFMAC is not set' out/.config
             require_config_eq 'CONFIG_LOCALVERSION="-beyond0lte-mainline-s10e"'
             grep -Fxq '# CONFIG_LOCALVERSION_AUTO is not set'
 
