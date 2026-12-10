@@ -52,6 +52,7 @@ require 'CONFIG_MMC_DW_EXYNOS=y'
 require 'CONFIG_PSTORE_RAM=y'
 require 'CONFIG_PSTORE_CONSOLE=y'
 require 'CONFIG_PSTORE_PMSG=y'
+require 'CONFIG_SENSORS_ET5XX=y'
 require 'CONFIG_LOCALVERSION="-beyond0lte-mainline-s10e"'
 
 require_not_enabled CONFIG_PSTORE_COMPRESS
@@ -62,7 +63,7 @@ require_not_enabled CONFIG_BT
 # The digest is printed unconditionally: when a check above fails, the
 # log itself shows what the configuration actually looks like.
 printf -- '--- config digest ---\n'
-grep -E 'LOCALVERSION|PSTORE|BRCMFMAC|^CONFIG_BT=|KSU|MMC_DW_EXYNOS|ARCH_EXYNOS' \
+grep -E 'LOCALVERSION|PSTORE|BRCMFMAC|^CONFIG_BT=|KSU|MMC_DW_EXYNOS|ARCH_EXYNOS|ET5XX' \
 	"$CONFIG" || printf '(no matching lines)\n'
 printf -- '--- end digest ---\n'
 

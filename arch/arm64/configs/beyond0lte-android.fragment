@@ -37,3 +37,8 @@ CONFIG_PSTORE_RAM=y
 CONFIG_MMC=y
 CONFIG_MMC_DW=y
 CONFIG_MMC_DW_EXYNOS=y
+
+# Fingerprint sensor: the S10e has the EGIS ET523, not the QBT2000 of
+# the S10+. The driver is compiled in so the node can be written
+# without touching the configuration again.
+CONFIG_SENSORS_ET5XX=y

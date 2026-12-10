@@ -832,7 +832,12 @@ if (defined $artifacts_dir) {
                 return 'n' if $cfg =~ /^# \Q$sym\E is not set$/m;
                 return '(missing)';
             };
-            for my $req (qw(CONFIG_ARM64 CONFIG_KSU CONFIG_KPM CONFIG_SENSORS_ET5XX CONFIG_IIO_BCM4775_SHUB)) {
+            # The S10e's own fingerprint sensor is the ET5XX (the S10+ tree
+            # carries the QBT2000 instead), so its driver belongs in the
+            # configuration even though the node still has to be written.
+            # KPM is not in this tree at all: it was a KernelSU-Next
+            # backport in the old project, not a kernel symbol.
+            for my $req (qw(CONFIG_ARM64 CONFIG_KSU CONFIG_SENSORS_ET5XX CONFIG_IIO_BCM4775_SHUB)) {
                 check($cfg_val->($req) eq 'y', "kernel.config $req=y", $cfg_val->($req));
             }
             info(sprintf("kernel.config diag flags: DECON_KMS=%s PSTORE_COMPRESS=%s BRCMFMAC=%s",
