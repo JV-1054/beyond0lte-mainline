@@ -130,12 +130,11 @@ echo "MARKER: INIT_START" > /dev/kmsg 2>/dev/null
 echo "--- sdcard log capture ---"
 mkdir -p /mnt/sd
 SDDEV=""
-for try in 1 2; do
-  for d in /dev/mmcblk1p1 /dev/mmcblk0p1 /dev/mmcblk1 /dev/mmcblk0; do
-    if [ -b "$d" ]; then SDDEV=$d; break; fi
-  done
-  [ -n "$SDDEV" ] && break
-  sleep 1
+# Single pass: the dwmmc driver probes via initcalls before /init runs,
+# so an SD card present at boot is already visible here. No retry sleep:
+# every guest second costs ~50-100 wall seconds under TCG in CI.
+for d in /dev/mmcblk1p1 /dev/mmcblk0p1 /dev/mmcblk1 /dev/mmcblk0; do
+  if [ -b "$d" ]; then SDDEV=$d; break; fi
 done
 LOG=""
 if [ -n "$SDDEV" ]; then

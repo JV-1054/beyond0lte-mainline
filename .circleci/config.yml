@@ -119,8 +119,8 @@ jobs:
             # qemu must NOT touch stdio: CircleCI's stdio is not a real
             # terminal and the -nographic stdio chardev hangs there with
             # zero output. Serial goes straight to a file instead.
-            echo "BOOT: starting qemu (150 s budget)"
-            timeout 150 qemu-system-aarch64 \
+            echo "BOOT: starting qemu (300 s budget)"
+            timeout 300 qemu-system-aarch64 \
               -M virt -cpu cortex-a57 -m 1G \
               -display none -monitor none -serial file:qemu-serial.log \
               -kernel qemu-Image \
@@ -130,8 +130,8 @@ jobs:
             echo "BOOT: qemu exit, serial log size $(stat -c %s qemu-serial.log 2>/dev/null || echo MISSING), stderr:"
             head -c 1000 qemu-stderr.log 2>/dev/null
             test -s qemu-serial.log || { echo 'FAIL: qemu produced no serial output'; exit 1; }
-            echo "BOOT: serial log head:"
-            head -c 1200 qemu-serial.log
+            echo "BOOT: full serial log:"
+            cat qemu-serial.log
             mkdir -p artifacts
             cp qemu-initramfs.cpio.gz qemu-serial.log artifacts/
             fail=0
