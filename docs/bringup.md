@@ -17,14 +17,17 @@ sha256sum -c SHA256SUMS
 Then check the boot image the way the bootloader will read it:
 
 ```sh
+perl scripts/verify-avb.pl boot.img
 perl scripts/verify-boot-img.pl boot.img --artifacts .
 ```
 
-It re-parses the image as S-Boot and uniLoader will: the boot header, the
-uniLoader entry point, the kernel image header and banner, the embedded
-device tree, the memory map against the device tree's memory and reserved
-regions, and the initramfs. A failure here is a build failure; do not
-flash it.
+`verify-avb.pl` reads the AVB footer and the vbmeta blob, and recomputes
+the hash over the image to prove the footer describes this image and not
+something else. `verify-boot-img.pl` re-parses the image as S-Boot and
+uniLoader will: the boot header, the uniLoader entry point, the kernel
+image header and banner, the embedded device tree, the memory map against
+the device tree's memory and reserved regions, and the initramfs. A
+failure here is a build failure; do not flash it.
 
 ## 2. Build the flash archive
 
@@ -152,6 +155,12 @@ already handled in this tree, and each is worth remembering:
   has no SD host node at all, so the driver never runs.
 - **DECON and fbcon are a bad combination during early boot.** The display
   handover stays off for the first boot; the panel driver comes later.
+- **The bootloader replaces the device tree's bootargs.** S-Boot builds
+  the kernel's command line from the boot image header and writes it over
+  `chosen/bootargs`, so diagnostics that live only in the device tree are
+  gone by the time the kernel reads it. The console, the log level, the
+  panic timeout and the watchdog stop are all in the boot image's command
+  line as well, and the checker asserts each of them.
 
 The full record of those attempts is in
 [`docs/history/first-attempt.md`](history/first-attempt.md).
