@@ -80,10 +80,14 @@ KSU_KERNEL_DIR := $(srcroot)
 else
 KSU_KERNEL_DIR := $(KBUILD_EXTMOD)
 endif
-else ifeq ($(filter /%,$(src)),)
-KSU_KERNEL_DIR := $(srctree)/$(src)
 else
-KSU_KERNEL_DIR := $(src)
+# Built into the kernel tree. src cannot be used here: kbuild only
+# exports srcroot for external modules, so in a built-in build
+# "src := $(srcroot)/$(obj)" collapses to "/drivers/kernelsu" and the
+# include path points at a directory that does not exist. obj is the
+# directory being built, relative to the source root, and it is what
+# the sub-make was started with.
+KSU_KERNEL_DIR := $(srctree)/$(obj)
 endif
 
 ccflags-y += -I$(KSU_KERNEL_DIR) -I$(KSU_KERNEL_DIR)/include

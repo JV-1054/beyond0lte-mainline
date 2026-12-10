@@ -30,8 +30,10 @@ CONFIG_PSTORE_PMSG=y
 CONFIG_PSTORE_RAM=y
 # CONFIG_PSTORE_COMPRESS is not set
 
-# SD host (dwmmc2): stays enabled - the base config boots with it on
-# beyond1/2lte, and a working microSD gives us a log capture channel.
+# Storage drivers: kept as the base config has them. The S10e device
+# tree does not instantiate the microSD host node, so the driver is
+# present but no card is enumerated - the first attempt's dwmmc2 probe
+# hang is out of reach that way.
 CONFIG_MMC=y
 CONFIG_MMC_DW=y
 CONFIG_MMC_DW_EXYNOS=y
