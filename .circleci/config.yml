@@ -76,15 +76,26 @@ jobs:
             set -euo pipefail
             sudo apt-get update
             sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-              cpio gzip qemu-system-arm curl file
+              cpio gzip qemu-system-arm curl file perl xz-utils
 
             mkdir -p alpine-virt alpine-bb
             # Alpine linux-virt: a small generic aarch64 kernel that
-            # boots on QEMU virt with everything built in.
+            # boots on QEMU virt with everything built in. It ships as
+            # a zboot (EFI PE wrapper with a gzip payload), which QEMU
+            # 8.2 (Ubuntu noble) cannot load - extract the raw Image.
             curl -fsSL --retry 3 -o alpine-virt/kernel.apk \
               https://dl-cdn.alpinelinux.org/alpine/v3.22/main/aarch64/linux-virt-6.12.121-r0.apk
             tar -xzf alpine-virt/kernel.apk -C alpine-virt boot/vmlinuz-virt
             test -s alpine-virt/boot/vmlinuz-virt
+            ZBOOT=alpine-virt/boot/vmlinuz-virt
+            test "$(head -c 8 "$ZBOOT" | tail -c 4)" = 'zimg'
+            PLOFF=$(perl -e 'open F,"<",$ARGV[0]; binmode F; read F,$h,16; print unpack("V",substr($h,8,4))' "$ZBOOT")
+            test "$PLOFF" -gt 0 -a "$PLOFF" -lt 1048576
+            dd if="$ZBOOT" of=zboot-payload.gz bs=1M iflag=skip_bytes,count_bytes \
+              skip="$PLOFF" count=$(( $(stat -c %s "$ZBOOT") - PLOFF )) status=none
+            gzip -dc zboot-payload.gz > qemu-Image 2>/dev/null || true
+            test -s qemu-Image
+            test "$(dd if=qemu-Image bs=1 skip=56 count=4 status=none)" = 'ARMd'
             # Static aarch64 busybox (same source as the device build).
             curl -fsSL --retry 3 -o alpine-bb/busybox.apk \
               https://dl-cdn.alpinelinux.org/alpine/v3.22/main/aarch64/busybox-static-1.37.0-r21.apk
@@ -102,27 +113,38 @@ jobs:
               stub-modules stub-bbd.h qemu-initramfs.cpio.gz
             test -s qemu-initramfs.cpio.gz
 
-            # Boot and require the full diagnostic choreography on serial:
-            # init entered, watchdog tolerance logged, markers, ALIVE loop.
+            # Boot and require the full diagnostic choreography on serial.
+            # Keep the serial log as an artifact even on failure, and
+            # report every assertion by name.
             timeout 90 qemu-system-aarch64 \
               -M virt -cpu cortex-a57 -m 1G -nographic \
-              -kernel alpine-virt/boot/vmlinuz-virt \
+              -kernel qemu-Image \
               -initrd qemu-initramfs.cpio.gz \
               -append 'console=ttyAMA0 loglevel=7 rdinit=/init' \
               > qemu-serial.log 2>&1 || true
             test -s qemu-serial.log
-            grep -aq 'Linux version' qemu-serial.log
-            grep -aq 'ICDBG3: INIT ENTERED' qemu-serial.log
-            grep -aq 'WDLOG: petting loop running' qemu-serial.log
-            grep -aq 'WDLOG: missing' qemu-serial.log
-            grep -aq 'MARKER: INIT_COMPLETE' qemu-serial.log
-            grep -aq 'ALIVE 1' qemu-serial.log
-            ! grep -aq 'malformed archive' qemu-serial.log
-            ! grep -aq 'junk at the end' qemu-serial.log
-            ! grep -aq 'Kernel panic' qemu-serial.log
-
             mkdir -p artifacts
             cp qemu-initramfs.cpio.gz qemu-serial.log artifacts/
+            fail=0
+            for pat in 'Linux version' 'ICDBG3: INIT ENTERED' \
+                       'WDLOG: petting loop running' 'WDLOG: missing' \
+                       'MARKER: INIT_COMPLETE' 'ALIVE 1'; do
+              if grep -aq "$pat" qemu-serial.log; then
+                echo "PASS: $pat"
+              else
+                echo "FAIL: $pat"
+                fail=1
+              fi
+            done
+            for bad in 'malformed archive' 'junk at the end' 'Kernel panic'; do
+              if grep -aq "$bad" qemu-serial.log; then
+                echo "FAIL: found forbidden pattern: $bad"
+                fail=1
+              else
+                echo "PASS: absent: $bad"
+              fi
+            done
+            exit $fail
 
   build-beyond0lte:
     machine:
