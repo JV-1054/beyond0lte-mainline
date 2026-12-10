@@ -4,6 +4,63 @@ version: 2.1
 # uniLoader boot image. The repository IS the kernel tree (based on
 # Redminote11tech/exynos9820-mainline-android), so every push builds.
 jobs:
+  # Fast gate (~4 min): config merge, assertions, and DTB compile.
+  # Catches Kconfig and DTS errors before the 20-minute kernel build.
+  validate:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: medium
+    steps:
+      - checkout
+      - run:
+          name: Validate config merge and compile DTBs
+          no_output_timeout: 10m
+          command: |
+            set -euo pipefail
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+              bc bison flex libelf-dev libssl-dev lld-18 llvm-18 perl
+
+            make O="$PWD/out" ARCH=arm64 LLVM=-18 \
+              exynos9820-beyond2lte-android_defconfig
+            scripts/kconfig/merge_config.sh -m -O "$PWD/out" \
+              "$PWD/out/.config" \
+              arch/arm64/configs/beyond0lte-android.fragment
+            make O="$PWD/out" ARCH=arm64 LLVM=-18 olddefconfig
+
+            require_config_eq() {
+              local expected="$1"
+              local name="${expected%%=*}"
+              local actual
+              actual="$(grep -m1 -E "^${name}=|^# ${name} is not set$" out/.config || true)"
+              if [ "$actual" != "$expected" ]; then
+                printf 'Expected config line: %s\n' "$expected" >&2
+                printf 'Actual config line:   %s\n' "${actual:-<missing>}" >&2
+                exit 1
+              fi
+            }
+            require_config_eq 'CONFIG_ARM64=y'
+            require_config_eq 'CONFIG_ARCH_EXYNOS=y'
+            require_config_eq 'CONFIG_KSU=y'
+            require_config_eq 'CONFIG_MMC_DW_EXYNOS=y'
+            require_config_eq 'CONFIG_PSTORE_RAM=y'
+            require_config_eq 'CONFIG_PSTORE_CONSOLE=y'
+            require_config_eq 'CONFIG_PSTORE_PMSG=y'
+            grep -Fxq '# CONFIG_PSTORE_COMPRESS is not set' out/.config
+            grep -Fxq '# CONFIG_BRCMFMAC is not set' out/.config
+            require_config_eq 'CONFIG_LOCALVERSION="-beyond0lte-mainline-s10e"'
+            grep -Fxq '# CONFIG_LOCALVERSION_AUTO is not set'
+
+            # DTB compile: catches every DTS syntax/semantic error here.
+            make O="$PWD/out" ARCH=arm64 LLVM=-18 exynos9820-beyond0lte.dtb
+            test -s out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+            grep -aFq 'beyond0lte' out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+
+            mkdir -p artifacts
+            cp out/.config artifacts/kernel.config
+            cp out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb \
+              artifacts/exynos9820-beyond0lte.dtb
+
   # Fast gate (~4 min): the initramfs /init logic runs in QEMU on a
   # generic aarch64 kernel before any kernel compile is paid for.
   test-initramfs-qemu:
@@ -240,6 +297,7 @@ jobs:
 workflows:
   build:
     jobs:
+      - validate
       - test-initramfs-qemu
       - build-beyond0lte:
-          requires: [test-initramfs-qemu]
+          requires: [validate, test-initramfs-qemu]
