@@ -363,6 +363,12 @@ jobs:
             mv artifacts/boot-media.img artifacts/boot.img
             perl scripts/verify-avb.pl artifacts/boot.img
 
+            # The archive Odin takes: one member, boot.img. The device
+            # tree and the initramfs live inside that image, so a flash
+            # touches no other partition.
+            perl scripts/package-odin.pl \
+              --out artifacts/redline-flash.tar artifacts/boot.img
+
             # Host-side S-Boot/uniLoader simulator before anything flashes.
             perl scripts/verify-boot-img.pl artifacts/boot.img --artifacts artifacts
 
@@ -374,6 +380,7 @@ jobs:
             cd artifacts
             sha256sum Image exynos9820-beyond0lte.dtb boot.img \
               beyond0lte-test-initramfs.cpio.gz kernel.config modules.tar.xz \
+              redline-flash.tar \
               > SHA256SUMS
             cd ..
             {
@@ -390,6 +397,10 @@ jobs:
               printf 'Bootloader payload: uniLoader %s + .circleci/uniloader-beyond0lte.patch\n' "$UNILOADER_COMMIT"
               printf 'Compiler: %s\n' "$(clang-18 --version | sed -n '1p')"
             } > artifacts/BUILD-INFO.txt
+
+      - store_artifacts:
+          path: artifacts
+          destination: build
 
 workflows:
   build:
