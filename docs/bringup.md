@@ -129,6 +129,36 @@ needed, and no human has to hold a key combination. A warm reboot keeps
 the ramoops rings alive, so this is also the way to collect the previous
 boot's console log without power cycling the handset.
 
+#### The reboot magics are not what they look like
+
+`reboot download` from a shell does not work: BusyBox's `reboot` applet
+calls `reboot(RB_AUTOBOOT)`, which reaches `kernel_restart()` with no
+command string at all, so the notifier looks for "normal" and writes
+nothing. Only `LINUX_REBOOT_CMD_RESTART2` carries a string, so the
+hand-off uses `scripts/reboot-cmd`, a freestanding helper that raises
+that one syscall.
+
+The helper has to get the magics right, and the second one is not
+symmetric with the first:
+
+```c
+#define LINUX_REBOOT_MAGIC1  0xfee1dead    /* 4294961197 */
+#define LINUX_REBOOT_MAGIC2  672274793     /* 0x28121969  */
+```
+
+`include/uapi/linux/reboot.h` gives `LINUX_REBOOT_MAGIC2` as `672274793`.
+Passing `0xfee1dead` for it — the obvious guess, since that is what
+magic1 is — makes the kernel return `-EINVAL` before it ever looks at
+the command string, so the reboot never happens. The kernel accepts
+`LINUX_REBOOT_MAGIC2` plus the three architecture variants
+`MAGIC2A`/`MAGIC2B`/`MAGIC2C` and nothing else.
+
+A refused syscall is invisible if the helper does not say so: the old
+helper swallowed the return value and exited, so the console showed a
+hand-off that was armed and then failed, with no reason. The helper now
+prints the errno on the console and leaves a non-zero exit code, and the
+init script reports it as `HANDOFF_FAILED rc=<n>`.
+
 ## 7. Rollback
 
 If the test image does not come up, flash the known-good boot image back
