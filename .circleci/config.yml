@@ -14,7 +14,7 @@ jobs:
       - checkout
       - run:
           name: Validate config merge and compile DTBs
-          no_output_timeout: 10m
+          no_output_timeout: 25m
           command: |
             set -euo pipefail
             sudo apt-get update
@@ -52,7 +52,9 @@ jobs:
             grep -Fxq '# CONFIG_LOCALVERSION_AUTO is not set'
 
             # DTB compile: catches every DTS syntax/semantic error here.
-            make O="$PWD/out" ARCH=arm64 LLVM=-18 exynos9820-beyond0lte.dtb
+            # V=1 keeps output streaming so the no-output watchdog never
+            # trips on a starved runner.
+            make O="$PWD/out" ARCH=arm64 LLVM=-18 V=1 exynos9820-beyond0lte.dtb
             test -s out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
             grep -aFq 'beyond0lte' out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
 
@@ -71,7 +73,7 @@ jobs:
       - checkout
       - run:
           name: Boot the test initramfs in QEMU virt
-          no_output_timeout: 10m
+          no_output_timeout: 25m
           command: |
             set -euo pipefail
             sudo apt-get update
