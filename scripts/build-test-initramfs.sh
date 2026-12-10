@@ -11,8 +11,11 @@
 # This is NOT a boot image. Packing Image + DTB + this ramdisk into a
 # boot.img the bootloader accepts is a separate step.
 #
-# Usage: scripts/build-test-initramfs.sh <modules_dir> <firmware_patch> <output.cpio.gz>
+# Usage: scripts/build-test-initramfs.sh <modules_dir> <firmware_patch> <output.cpio.gz> [reboot_cmd]
 #   <modules_dir>   e.g. artifacts/modules/lib/modules/7.2.0-rc2-beyond0lte-mainline-s10e
+#   <reboot_cmd>    optional static aarch64 helper that reboots with a
+#                   command string ("reboot download"); without it the
+#                   initramfs has no way to hand the phone back to Odin
 # Env: BUSYBOX_BIN  busybox binary to pack (default: busybox in PATH)
 
 set -euo pipefail
@@ -25,6 +28,7 @@ die() {
 MODULES_DIR=${1:?usage: build-test-initramfs.sh <modules_dir> <firmware_patch> <output.cpio.gz>}
 FIRMWARE=${2:?usage: build-test-initramfs.sh <modules_dir> <firmware_patch> <output.cpio.gz>}
 OUTPUT=${3:?usage: build-test-initramfs.sh <modules_dir> <firmware_patch> <output.cpio.gz>}
+REBOOT_CMD=${4:-}
 MODULES_DIR=${MODULES_DIR%/}
 
 BUSYBOX_BIN=${BUSYBOX_BIN:-}
@@ -39,6 +43,9 @@ grep -Fq '<AsicVersion=0x004775B0>' "$FIRMWARE" \
   || die "firmware lacks BCM4775 marker <AsicVersion=0x004775B0>: $FIRMWARE"
 command -v cpio >/dev/null || die "cpio not found in PATH (install cpio)"
 command -v gzip >/dev/null || die "gzip not found in PATH"
+if [ -n "$REBOOT_CMD" ]; then
+  [ -s "$REBOOT_CMD" ] || die "reboot helper not found or empty: $REBOOT_CMD"
+fi
 
 OUT_DIR=$(dirname "$OUTPUT")
 mkdir -p "$OUT_DIR"
@@ -68,6 +75,14 @@ cp -a "$MODULES_DIR" "$ROOT/lib/modules/"
 rm -f "$ROOT"/lib/modules/*/build "$ROOT"/lib/modules/*/source
 
 cp "$FIRMWARE" "$ROOT/lib/firmware/brcm/bcm4775-shub.patch"
+
+# The reboot helper is optional: it only exists when the build job
+# compiled it, and the init only uses it when the boot args ask for a
+# hand-off and the kernel exposes the bootloader's reboot modes.
+if [ -n "$REBOOT_CMD" ]; then
+  cp "$REBOOT_CMD" "$ROOT/bin/reboot-cmd"
+  chmod 0755 "$ROOT/bin/reboot-cmd"
+fi
 
 cat > "$ROOT/init" <<'INIT'
 #!/bin/sh
@@ -221,8 +236,55 @@ if [ -n "$LOG" ]; then
   echo "SDLOG: kmsg streaming to $LOG"
 fi
 sync
+
+# Hand-off to the host, on request only.
+#
+# The Exynos device tree carries the bootloader's reboot magics and the
+# base configuration builds the driver that writes them, so a running
+# kernel can put the handset into the download port with "reboot
+# download". That is how the boot reports back to the machine that
+# flashed it: the phone reappears on the USB download port, which is a
+# fact the host can see, and Odin can reach it without anybody holding
+# a key combination.
+#
+# It takes three things, and all three have to be there:
+#   - the boot args ask for it: handoff=download
+#   - the kernel published the modes: /sys/class/reboot-mode/.../modes
+#   - the helper that can pass a command string: /bin/reboot-cmd
+# BusyBox's reboot cannot pass a command, which is why the helper
+# exists.
+HANDOFF=none
+if grep -qs 'handoff=download' /proc/cmdline 2>/dev/null; then
+  MODES=/sys/class/reboot-mode/syscon-reboot-mode/modes
+  if [ -r "$MODES" ] && grep -qw download "$MODES" 2>/dev/null; then
+    if [ -x /bin/reboot-cmd ]; then
+      HANDOFF=download
+    else
+      echo "HANDOFF: reboot helper missing" > "$OUT" 2>/dev/null
+    fi
+  else
+    echo "HANDOFF: reboot modes not published" > "$OUT" 2>/dev/null
+  fi
+fi
+echo "HANDOFF: $HANDOFF" > "$OUT" 2>/dev/null
+
 n=0
-while true; do n=$((n+1)); echo "ALIVE $n" > "$OUT" 2>/dev/null; [ -n "$LOG" ] && sync; sleep 5; done
+while true; do
+  n=$((n+1))
+  echo "ALIVE $n" > "$OUT" 2>/dev/null
+  [ -n "$LOG" ] && sync
+  # Give the kernel time to settle, then hand over. Thirty beats are
+  # two and a half minutes: long enough that the whole boot is done,
+  # short enough that the host is not left waiting.
+  if [ "$HANDOFF" = download ] && [ "$n" -ge 30 ]; then
+    echo "MARKER: HANDOFF_DOWNLOAD" > "$OUT" 2>/dev/null
+    sync
+    sleep 2
+    /bin/reboot-cmd download
+    echo "MARKER: HANDOFF_FAILED" > "$OUT" 2>/dev/null
+  fi
+  sleep 5
+done
 INIT
 chmod 0755 "$ROOT/init"
 

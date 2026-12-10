@@ -79,6 +79,15 @@ jobs:
               arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
             grep -Fq 'stride = <(1080 * 4)>;' \
               arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+            # The reboot helper has to build for aarch64 here, not on the
+            # flash host: a broken helper would only show up on the
+            # handset, where it cannot be fixed.
+            export PATH="/usr/lib/llvm-18/bin:$PATH"
+            /usr/lib/llvm-18/bin/clang --target=aarch64-linux-gnu \
+              -nostdlib -static -O2 -fuse-ld=lld \
+              -o /tmp/reboot-cmd scripts/reboot-cmd.c
+            test -s /tmp/reboot-cmd
+            file /tmp/reboot-cmd | grep -Fq 'ARM aarch64'
 
             mkdir -p artifacts
             cp out/.config artifacts/kernel.config
@@ -279,11 +288,23 @@ jobs:
             test -n "$BUSYBOX_BIN"
             file "$BUSYBOX_BIN" | grep -Fq 'ARM aarch64'
             file "$BUSYBOX_BIN" | grep -Fq 'statically linked'
+            # The reboot helper: a static aarch64 binary that can pass a
+            # command string to the reboot syscall. BusyBox cannot, and
+            # the Exynos bootloader only takes the download-mode decision
+            # from a reboot that carries one.
+            export PATH="/usr/lib/llvm-18/bin:$PATH"
+            /usr/lib/llvm-18/bin/clang --target=aarch64-linux-gnu \
+              -nostdlib -static -O2 -fuse-ld=lld \
+              -o artifacts/reboot-cmd scripts/reboot-cmd.c
+            test -s artifacts/reboot-cmd
+            file artifacts/reboot-cmd | grep -Fq 'ARM aarch64'
+
             BUSYBOX_BIN="$PWD/$BUSYBOX_BIN" \
               scripts/build-test-initramfs.sh \
               "artifacts/modules/lib/modules/$KERNEL_RELEASE" \
               artifacts/bcm4775-shub.patch \
-              artifacts/beyond0lte-test-initramfs.cpio.gz
+              artifacts/beyond0lte-test-initramfs.cpio.gz \
+              artifacts/reboot-cmd
             test -s artifacts/beyond0lte-test-initramfs.cpio.gz
             mkdir -p init-check
             (cd init-check && zcat ../artifacts/beyond0lte-test-initramfs.cpio.gz | cpio -idm --quiet 2>/dev/null)
