@@ -283,7 +283,7 @@ jobs:
             # stdout goes to the raw console; kmsg carries the markers and
             # the heartbeat. Both channels must be wired before the first
             # output, or the whole checklist is lost (proven in QEMU).
-            grep -Fq 'exec 1>"$OUT" 2>"$OUT"' init-check/init
+            grep -Fq 'exec 1>/dev/console 2>/dev/console' init-check/init
             grep -Fq 'OUT=/dev/kmsg' init-check/init
             grep -Fq 'OUT=/dev/console' init-check/init
             # devtmpfs must be mounted before /dev/kmsg is written to.
