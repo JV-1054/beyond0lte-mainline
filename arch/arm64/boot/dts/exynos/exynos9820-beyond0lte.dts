@@ -56,7 +56,6 @@
 			};
 		};
 	};
-};
 
 	/* S10e-specific memory carveouts from the stock handover DT
 	 * (harvest 2026-12-10). The common tree reserves S10+ addresses;
@@ -88,7 +87,10 @@
 			no-map;
 		};
 	};
+};
 
+/* Node overrides are top-level statements; they cannot live inside the
+ * root node. */
 &battery {
 	compatible = "simple-battery";
 	constant-charge-current-max-microamp = <1500000>;

@@ -59,6 +59,10 @@ jobs:
             # no output at all. The heartbeat above now makes any future
             # stall diagnosable instead of a mystery.
             echo "PHASE: dtbs"
+            # Structural check first: a stray brace in the dts otherwise
+            # costs a full build cycle to find out about.
+            perl scripts/check-dts-structure.pl \
+              arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
             make O="$PWD/out" ARCH=arm64 LLVM=-18 -j"$(nproc)" dtbs
             echo "PHASE: dtb assertions"
             test -s out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
