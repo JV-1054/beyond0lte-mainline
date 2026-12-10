@@ -135,8 +135,19 @@ check(($H{recovery_dtbo_size} // 1) == 0 && ($H{recovery_dtbo_offset} // 1) == 0
 check(all_zero($H{name} // "\1"), 'board name empty');
 my $cmdline = $H{cmdline} // "";
 $cmdline =~ s/\0.*\z//s;
-check($cmdline eq ' androidboot.super_partition=system',
-      'header cmdline matches donor', "\"$cmdline\"");
+# The bootloader hands the boot image's command line to the kernel and
+# overwrites the device tree's chosen/bootargs with it. Anything the
+# bring-up needs has to be in here, or it is not there at all.
+for my $want ('androidboot.super_partition=system',
+              'androidboot.boot_devices=13d60000.ufs',
+              'console=tty0',
+              'loglevel=7',
+              'printk.devkmsg=on',
+              'pause_on_oops=1',
+              's3c2410_wdt.tmr_atboot=0') {
+    check(index($cmdline, $want) >= 0, "header cmdline carries $want", "\"$cmdline\"");
+}
+check(length($cmdline) <= 511, 'header cmdline fits the 512-byte field', length($cmdline));
 check(all_zero($H{extra} // "\1"), 'header extra field zero-filled');
 
 my $ksize       = $H{kernel_size}  // 0;

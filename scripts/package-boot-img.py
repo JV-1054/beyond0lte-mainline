@@ -38,7 +38,25 @@ RAMDISK_ADDR = 0x11000000
 TAGS_ADDR = 0x10000100
 HEADER_VERSION = 1
 OS_VERSION = 0x200001AB
-CMDLINE = " androidboot.super_partition=system"  # leading space as in donor images
+# The bootloader passes the boot image's command line to the kernel and
+# replaces the device tree's chosen/bootargs with it, so this is the only
+# place the diagnostics can live if something goes wrong. The stock image
+# carries nothing but the super_partition flag; everything below is what
+# the bring-up needs: a console on the panel, a log level high enough to
+# see, the panic message held on screen, and the cluster watchdog the
+# bootloader arms at reset stopped before it fires.
+CMDLINE = (
+    " androidboot.super_partition=system"
+    " androidboot.boot_devices=13d60000.ufs"
+    " androidboot.hardware=exynos9820"
+    " androidboot.verifiedbootstate=orange"
+    " console=tty0"
+    " earlycon=s5pv210,mmio,0x10440000"
+    " loglevel=7"
+    " printk.devkmsg=on"
+    " pause_on_oops=1"
+    " s3c2410_wdt.tmr_atboot=0"
+)
 BOOT_PARTITION_SIZE = 57_671_680  # SM-G970F boot partition, measured
 SIZE_MARGIN = 2 * 1024 * 1024     # keep 2 MiB headroom, as upstream packager
 HEADER_V1_SIZE = 1648
