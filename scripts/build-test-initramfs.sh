@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the minimal Redline test initramfs.
+# Build the minimal S10e (beyond0lte) mainline test initramfs.
 #
 # Contents: static busybox, an /init that runs the bring-up checklist
 # and loops forever on the console (also capturing the full boot log
@@ -12,7 +12,7 @@
 # boot.img the bootloader accepts is a separate step.
 #
 # Usage: scripts/build-test-initramfs.sh <modules_dir> <firmware_patch> <output.cpio.gz>
-#   <modules_dir>   e.g. artifacts/modules/lib/modules/7.2.0-redline
+#   <modules_dir>   e.g. artifacts/modules/lib/modules/7.2.0-rc2-beyond0lte-mainline-s10e
 # Env: BUSYBOX_BIN  busybox binary to pack (default: busybox in PATH)
 
 set -euo pipefail
@@ -117,8 +117,8 @@ mount -t devtmpfs devtmpfs /dev 2>/dev/null || mount -t tmpfs tmpfs /dev 2>/dev/
 mkdir -p /dev/pts /run /tmp
 mdev -s 2>/dev/null
 
-echo "=== Redline test initramfs ==="
-hostname redline 2>/dev/null || echo redline > /proc/sys/kernel/hostname
+echo "=== S10e mainline test initramfs ==="
+hostname s10e 2>/dev/null || echo s10e > /proc/sys/kernel/hostname
 uname -a
 cat /proc/version
 echo "--- cmdline ---"
@@ -140,9 +140,9 @@ done
 LOG=""
 if [ -n "$SDDEV" ]; then
   if mount -t exfat "$SDDEV" /mnt/sd 2>/dev/null || mount -t vfat "$SDDEV" /mnt/sd 2>/dev/null; then
-    LOG=/mnt/sd/redline-boot.log
+    LOG=/mnt/sd/s10e-boot.log
     {
-      echo "=== REDLINE TEST BOOT (SD capture) ==="
+      echo "=== S10E MAINLINE TEST BOOT (SD capture) ==="
       uname -a
       cat /proc/cmdline
       echo "--- dmesg at INIT_START ---"
@@ -169,25 +169,26 @@ else
 fi
 echo "MARKER: PSTORE_DUMPED"
 
-echo "--- config (expect KSU/KPM/ET5XX/BCM4775 =y) ---"
+echo "--- config (expect KSU/BCM4775 =y) ---"
 if [ -r /proc/config.gz ]; then
-  zcat /proc/config.gz | grep -E 'CONFIG_(KSU|KPM|SENSORS_ET5XX|IIO_BCM4775_SHUB)='
+  zcat /proc/config.gz | grep -E 'CONFIG_(KSU|IIO_BCM4775_SHUB)='
 else
   echo "/proc/config.gz not available"
 fi
 
-echo "--- modules (skipped in V11 diag bisect) ---"
+echo "--- modules ---"
 ls /lib/modules/*/kernel/ 2>/dev/null
 lsmod 2>/dev/null || cat /proc/modules
-echo "MARKER: insmod skipped (V11)" > /dev/kmsg 2>/dev/null
+echo "MARKER: insmod skipped (bring-up diag)" > /dev/kmsg 2>/dev/null
 
-echo "--- devicetree: Egis (expect soc@0/usi@104500c0/spi@10450000/etspi@0) ---"
+echo "--- devicetree: BCM4775 sensorhub node ---"
 ls /sys/firmware/devicetree/base/ 2>/dev/null
-if [ -e /sys/firmware/devicetree/base/soc@0/usi@104500c0/spi@10450000/etspi@0 ]; then
-  echo "FOUND soc@0/usi@104500c0/spi@10450000/etspi@0"
-  ls /sys/firmware/devicetree/base/soc@0/usi@104500c0/spi@10450000/etspi@0
+SHUB=$(find /sys/firmware/devicetree/base -maxdepth 4 -name 'sensorhub@*' 2>/dev/null | head -n 1)
+if [ -n "$SHUB" ]; then
+  echo "FOUND $SHUB"
+  ls "$SHUB"
 else
-  echo "MISSING soc@0/usi@104500c0/spi@10450000/etspi@0"
+  echo "MISSING sensorhub node"
 fi
 
 echo "--- firmware ---"
@@ -198,7 +199,7 @@ echo "--- sensor hub / IIO ---"
 ls /sys/bus/iio/devices/ 2>/dev/null || echo "no /sys/bus/iio/devices"
 
 echo "--- dmesg (egis / bcm4775 / kernelsu) ---"
-dmesg | grep -i -E 'et5xx|etspi|bcm4775|sensorhub|kernelsu|kpm' \
+dmesg | grep -i -E 'bcm4775|sensorhub|kernelsu' \
   || echo "no matching lines"
 
 echo "--- dmesg tail (last 80) ---"

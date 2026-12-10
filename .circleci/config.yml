@@ -4,6 +4,69 @@ version: 2.1
 # uniLoader boot image. The repository IS the kernel tree (based on
 # Redminote11tech/exynos9820-mainline-android), so every push builds.
 jobs:
+  # Fast gate (~4 min): the initramfs /init logic runs in QEMU on a
+  # generic aarch64 kernel before any kernel compile is paid for.
+  test-initramfs-qemu:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: medium
+    steps:
+      - checkout
+      - run:
+          name: Boot the test initramfs in QEMU virt
+          no_output_timeout: 10m
+          command: |
+            set -euo pipefail
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+              cpio gzip qemu-system-arm curl file
+
+            mkdir -p alpine-virt alpine-bb
+            # Alpine linux-virt: a small generic aarch64 kernel that
+            # boots on QEMU virt with everything built in.
+            curl -fsSL --retry 3 -o alpine-virt/kernel.apk \
+              https://dl-cdn.alpinelinux.org/alpine/v3.22/main/aarch64/linux-virt-6.12.121-r0.apk
+            tar -xzf alpine-virt/kernel.apk -C alpine-virt boot/vmlinuz-virt
+            test -s alpine-virt/boot/vmlinuz-virt
+            # Static aarch64 busybox (same source as the device build).
+            curl -fsSL --retry 3 -o alpine-bb/busybox.apk \
+              https://dl-cdn.alpinelinux.org/alpine/v3.22/main/aarch64/busybox-static-1.37.0-r21.apk
+            tar -xzf alpine-bb/busybox.apk -C alpine-bb bin/busybox.static
+            file alpine-bb/bin/busybox.static | grep -Fq 'ARM aarch64'
+            file alpine-bb/bin/busybox.static | grep -Fq 'statically linked'
+
+            # Stub inputs: the QEMU run validates the /init logic, not
+            # the firmware bytes (CI build job fetches the real patch).
+            printf '<AsicVersion=0x004775B0>\n' > stub-bbd.h
+            mkdir -p stub-modules/0.0-qemu
+
+            BUSYBOX_BIN="$PWD/alpine-bb/bin/busybox.static" \
+              scripts/build-test-initramfs.sh \
+              stub-modules stub-bbd.h qemu-initramfs.cpio.gz
+            test -s qemu-initramfs.cpio.gz
+
+            # Boot and require the full diagnostic choreography on serial:
+            # init entered, watchdog tolerance logged, markers, ALIVE loop.
+            timeout 90 qemu-system-aarch64 \
+              -M virt -cpu cortex-a57 -m 1G -nographic \
+              -kernel alpine-virt/boot/vmlinuz-virt \
+              -initrd qemu-initramfs.cpio.gz \
+              -append 'console=ttyAMA0 loglevel=7 rdinit=/init' \
+              > qemu-serial.log 2>&1 || true
+            test -s qemu-serial.log
+            grep -aq 'Linux version' qemu-serial.log
+            grep -aq 'ICDBG3: INIT ENTERED' qemu-serial.log
+            grep -aq 'WDLOG: petting loop running' qemu-serial.log
+            grep -aq 'WDLOG: missing' qemu-serial.log
+            grep -aq 'MARKER: INIT_COMPLETE' qemu-serial.log
+            grep -aq 'ALIVE 1' qemu-serial.log
+            ! grep -aq 'malformed archive' qemu-serial.log
+            ! grep -aq 'junk at the end' qemu-serial.log
+            ! grep -aq 'Kernel panic' qemu-serial.log
+
+            mkdir -p artifacts
+            cp qemu-initramfs.cpio.gz qemu-serial.log artifacts/
+
   build-beyond0lte:
     machine:
       image: ubuntu-2404:current
@@ -177,4 +240,6 @@ jobs:
 workflows:
   build:
     jobs:
-      - build-beyond0lte
+      - test-initramfs-qemu
+      - build-beyond0lte:
+          requires: [test-initramfs-qemu]
