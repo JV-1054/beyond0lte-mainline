@@ -74,15 +74,25 @@ cat > "$ROOT/init" <<'INIT'
 PATH=/bin:/sbin
 export PATH
 
-# V15 bug: the printk raise ran before /proc was mounted and silently
-# failed, so every /init line stayed at level 6 under console_loglevel 4
-# and never reached the pstore console ring. Mount /proc first.
+# Mount order is critical and was proven in local QEMU repro:
+# devtmpfs automount populates /dev/console but NOT /dev/kmsg on some
+# kernels, so every /dev/kmsg write before an explicit devtmpfs mount
+# fails silently, and a failed 'exec 1>/dev/kmsg' leaves PID 1's stdout
+# closed for the rest of the boot (all checklist output lost).
 mount -t proc proc /proc 2>/dev/null
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
 echo 7 > /proc/sys/kernel/printk 2>/dev/null
+
+# Console output channel: kmsg if available, else the raw console.
+if [ -c /dev/kmsg ]; then
+  OUT=/dev/kmsg
+else
+  OUT=/dev/console
+fi
 
 # First contact proof: visible from loglevel=7 bootargs even if the raise
 # above fails.
-echo "ICDBG3: INIT ENTERED" > /dev/kmsg 2>/dev/null
+echo "ICDBG3: INIT ENTERED" > "$OUT" 2>/dev/null
 
 # V14 finding: S-Boot arms the multistage cluster watchdog (cl2, 0x10060000)
 # and the mainline driver's tmr_atboot=0 stop does not disarm it, so the
@@ -92,28 +102,29 @@ echo "ICDBG3: INIT ENTERED" > /dev/kmsg 2>/dev/null
 for w in /dev/watchdog0 /dev/watchdog1 /dev/watchdog; do
   if [ -c "$w" ]; then
     echo "V" > "$w" 2>/dev/null
-    echo "WDLOG: petting $w" > /dev/kmsg 2>/dev/null
+    echo "WDLOG: petting $w" > "$OUT" 2>/dev/null
   else
-    echo "WDLOG: missing $w" > /dev/kmsg 2>/dev/null
+    echo "WDLOG: missing $w" > "$OUT" 2>/dev/null
   fi
 done
 (p=0; while true; do
   for w in /dev/watchdog0 /dev/watchdog1 /dev/watchdog; do
     echo V > "$w" 2>/dev/null
   done
-  p=$((p+1)); echo "PET $p" > /dev/kmsg 2>/dev/null
+  p=$((p+1)); echo "PET $p" > "$OUT" 2>/dev/null
   sleep 2
 done) &
-echo "WDLOG: petting loop running" > /dev/kmsg 2>/dev/null
+echo "WDLOG: petting loop running" > "$OUT" 2>/dev/null
 
-# V14 finding: console=tty0 sends /init's stdout into a framebuffer that
-# does not exist (DECON off), so its output never reached the pstore
-# console ring. Redirect both fds to /dev/kmsg so every line is captured.
-exec 1>/dev/kmsg 2>/dev/kmsg
+# Redirect both fds to the raw console: tty writes have no record rules
+# and no ratelimit. The /dev/kmsg channel is reserved for the few strings
+# that must land in the pstore console ring on the phone and for the CI
+# gate assertions - /dev/kmsg silently DROPS writes beyond ~10 per 5 s,
+# which ate whole checklist sections and the first ALIVE beat before.
+exec 1>/dev/console 2>/dev/console
 
 mount -t sysfs sysfs /sys 2>/dev/null
 mount -t pstore pstore /sys/fs/pstore 2>/dev/null
-mount -t devtmpfs devtmpfs /dev 2>/dev/null || mount -t tmpfs tmpfs /dev 2>/dev/null
 mkdir -p /dev/pts /run /tmp
 mdev -s 2>/dev/null
 
@@ -125,7 +136,7 @@ echo "--- cmdline ---"
 cat /proc/cmdline
 
 echo "MARKER: INIT_START"
-echo "MARKER: INIT_START" > /dev/kmsg 2>/dev/null
+echo "MARKER: INIT_START" > "$OUT" 2>/dev/null
 
 echo "--- sdcard log capture ---"
 mkdir -p /mnt/sd
@@ -178,7 +189,7 @@ fi
 echo "--- modules ---"
 ls /lib/modules/*/kernel/ 2>/dev/null
 lsmod 2>/dev/null || cat /proc/modules
-echo "MARKER: insmod skipped (bring-up diag)" > /dev/kmsg 2>/dev/null
+echo "MARKER: insmod skipped (bring-up diag)" > "$OUT" 2>/dev/null
 
 echo "--- devicetree: BCM4775 sensorhub node ---"
 ls /sys/firmware/devicetree/base/ 2>/dev/null
@@ -204,14 +215,14 @@ dmesg | grep -i -E 'bcm4775|sensorhub|kernelsu' \
 echo "--- dmesg tail (last 80) ---"
 dmesg | tail -n 80
 echo "MARKER: INIT_COMPLETE looping forever (hold Power to exit)"
-echo "MARKER: INIT_COMPLETE" > /dev/kmsg 2>/dev/null
+echo "MARKER: INIT_COMPLETE" > "$OUT" 2>/dev/null
 if [ -n "$LOG" ]; then
   cat /proc/kmsg >> "$LOG" &
   echo "SDLOG: kmsg streaming to $LOG"
 fi
 sync
 n=0
-while true; do n=$((n+1)); echo "ALIVE $n"; [ -n "$LOG" ] && sync; sleep 5; done
+while true; do n=$((n+1)); echo "ALIVE $n" > "$OUT" 2>/dev/null; [ -n "$LOG" ] && sync; sleep 5; done
 INIT
 chmod 0755 "$ROOT/init"
 
