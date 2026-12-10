@@ -1,0 +1,16 @@
+# AVB parameters of the stock S10e boot partition.
+#
+# The bootloader on this phone knows AVB and the stock boot image carries
+# a footer, so the bring-up image carries one too. These are the values
+# the stock image uses, read out of its vbmeta blob with avbtool:
+#
+#     avbtool info_image --image boot.img
+#
+# The salt goes into the hash, the properties describe the build. Seeing
+# the same values on the phone as on the stock image keeps the bootloader
+# from having anything new to be suspicious about.
+
+partition_name = boot
+salt = 4cccd5684d688c3da6d516e5391b532196ed96a2a80be735cd5d58242b786ae5
+prop = com.android.build.boot.os_version:16
+prop = com.android.build.boot.fingerprint:samsung/lineage_beyond0lte/beyond0lte:16/BP4A.251205.006/8a91e96b16:userdebug/test-keys

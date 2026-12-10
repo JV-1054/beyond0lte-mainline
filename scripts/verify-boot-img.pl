@@ -70,6 +70,7 @@ sub ranges_overlap {
 my $PAGE_SIZE        = 2048;
 my $HEADER_V1_SIZE   = 1648;
 my $BOOT_PART_LIMIT  = 57_671_680 - 2 * 1024 * 1024;
+my $BOOT_PART_SIZE   = 57_671_680;
 my $UL_TEXT_BASE     = 0x89000000;
 my $UL_PAYLOAD_ENTRY = 0x90000000;
 my $UL_RAMDISK_ENTRY = 0x84000000;
@@ -155,9 +156,14 @@ my $rsize       = $H{ramdisk_size} // 0;
 my $kr_off      = align_up($HEADER_V1_SIZE, $PAGE_SIZE);
 my $rd_off      = $kr_off + align_up($ksize, $PAGE_SIZE);
 my $expect_size = $rd_off + align_up($rsize, $PAGE_SIZE);
-check($have_header && $file_size == $expect_size,
-      'file size == aligned header+kernel+ramdisk',
-      "actual $file_size expected $expect_size");
+# The image is the header, the kernel and the ramdisk. With an AVB
+# footer on top the file is padded out to the whole partition, because
+# the footer has to sit in the last 64 bytes of it.
+my $has_avb_footer = ($file_size >= 64 && substr($img, $file_size - 64, 4) eq 'AVBf');
+check($have_header && ($file_size == $expect_size ||
+                       ($has_avb_footer && $file_size == $BOOT_PART_SIZE)),
+      'file size is the content, or the content padded to the partition for AVB',
+      "actual $file_size content $expect_size avb_footer " . ($has_avb_footer ? 1 : 0));
 check($expect_size <= $BOOT_PART_LIMIT,
       'within boot partition limit (2 MiB margin)',
       "$expect_size <= $BOOT_PART_LIMIT");

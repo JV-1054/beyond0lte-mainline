@@ -352,6 +352,17 @@ jobs:
               artifacts/boot.img
             test -s artifacts/boot.img
 
+            # AVB: the bootloader on this phone knows AVB and the stock
+            # boot image carries a footer, so ours carries one too. The
+            # script is avbtool's add_hash_footer, byte for byte, so the
+            # flashing host needs no Python toolchain to make it.
+            perl scripts/package-avb.pl \
+              --image artifacts/boot.img \
+              --out artifacts/boot-media.img \
+              --partition-size 57671680
+            mv artifacts/boot-media.img artifacts/boot.img
+            perl scripts/verify-avb.pl artifacts/boot.img
+
             # Host-side S-Boot/uniLoader simulator before anything flashes.
             perl scripts/verify-boot-img.pl artifacts/boot.img --artifacts artifacts
 
