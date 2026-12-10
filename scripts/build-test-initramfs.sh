@@ -249,21 +249,37 @@ sync
 #
 # It takes three things, and all three have to be there:
 #   - the boot args ask for it: handoff=download
-#   - the kernel published the modes: /sys/class/reboot-mode/.../modes
+#   - the kernel published the modes: the reboot-mode sysfs file
 #   - the helper that can pass a command string: /bin/reboot-cmd
 # BusyBox's reboot cannot pass a command, which is why the helper
 # exists.
+#
+# The sysfs file is not called "modes". The driver registers the
+# attribute as "reboot_modes" (DEVICE_ATTR_RO(reboot_modes) in
+# drivers/power/reset/reboot-mode.c) inside a class device named after
+# the driver, so the path is:
+#     /sys/class/reboot-mode/syscon-reboot-mode/reboot_modes
+# Looking for ".../modes" finds nothing, and the hand-off never arms.
+MODES=
+for m in /sys/class/reboot-mode/*/reboot_modes \
+         /sys/class/reboot-mode/*/modes; do
+  if [ -r "$m" ]; then
+    MODES=$m
+    break
+  fi
+done
 HANDOFF=none
 HANDOFF_WHY="no request on the command line"
-MODES=/sys/class/reboot-mode/syscon-reboot-mode/modes
 if grep -qs 'handoff=download' /proc/cmdline 2>/dev/null; then
-  if [ -r "$MODES" ] && grep -qw download "$MODES" 2>/dev/null; then
+  if [ -n "$MODES" ] && grep -qw download "$MODES" 2>/dev/null; then
     if [ -x /bin/reboot-cmd ]; then
       HANDOFF=download
       HANDOFF_WHY="armed"
     else
       HANDOFF_WHY="the reboot helper is missing"
     fi
+  elif [ -z "$MODES" ]; then
+    HANDOFF_WHY="the kernel published no reboot mode file"
   else
     HANDOFF_WHY="the kernel published no download mode"
   fi
@@ -285,7 +301,7 @@ while true; do
       echo "--- status ---"
       echo "CMD: $(cat /proc/cmdline 2>/dev/null)"
       echo "MODES: $(cat "$MODES" 2>/dev/null || echo '(absent)')"
-      echo "RBM: $(ls /sys/class/reboot-mode 2>/dev/null | tr '\n' ' ')"
+      echo "RBM: $(ls -R /sys/class/reboot-mode 2>/dev/null | tr '\n' ' ')"
       echo "DM: $(dmesg 2>/dev/null | grep -i -E 'reboot-mode|reboot mode|syscon' | tail -n 3 | tr '\n' '|')"
       # The ramoops survives a warm reset, so after the second boot the
       # previous boot's kernel log is here. It is the only record of

@@ -111,7 +111,10 @@ offset `0x080c` in the PMU system controller) with the four magics the
 bootloader understands: `mode-download`, `mode-charging`, `mode-recovery`
 and `mode-bootloader`. `CONFIG_SYSCON_REBOOT_MODE=y` is in the base
 configuration, and the driver publishes the modes it found at
-`/sys/class/reboot-mode/syscon-reboot-mode/modes`.
+`/sys/class/reboot-mode/syscon-reboot-mode/reboot_modes`. The attribute
+is called `reboot_modes`, not `modes` — see
+`Documentation/ABI/testing/sysfs-class-reboot-mode-reboot_modes` — and
+the class device is named after the driver.
 
 The register is written by the reboot notifier, so a running kernel can
 hand the phone over:
