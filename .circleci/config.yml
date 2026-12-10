@@ -219,7 +219,13 @@ jobs:
             # with the validate job so the two cannot drift.
             scripts/check-s10e-config.sh out/.config
 
-            KERNEL_RELEASE="$(make -s -C . O="$PWD/out" ARCH=arm64 LLVM=-18 kernelrelease)"
+            # 'make kernelrelease' prints include/config/kernel.release as
+            # it was when make parsed the Makefile, so on a fresh tree it
+            # is the value from the base defconfig (beyond2lte). Force
+            # the regeneration, then read the file.
+            make -s O="$PWD/out" ARCH=arm64 LLVM=-18 \
+              include/config/kernel.release
+            KERNEL_RELEASE="$(cat "$PWD/out/include/config/kernel.release")"
             printf 'Kernel release: %s\n' "$KERNEL_RELEASE"
             case "$KERNEL_RELEASE" in
               7.2.0-rc2-beyond0lte-mainline-s10e) ;;
