@@ -4,28 +4,42 @@ version: 2.1
 # uniLoader boot image. The repository IS the kernel tree (based on
 # Redminote11tech/exynos9820-mainline-android), so every push builds.
 jobs:
-  # Fast gate (~4 min): config merge, assertions, and DTB compile.
+  # Fast gate: config merge, assertions, and DTB compile.
   # Catches Kconfig and DTS errors before the 20-minute kernel build.
   validate:
     machine:
       image: ubuntu-2404:current
-    resource_class: medium
+    resource_class: large
     steps:
       - checkout
       - run:
-          name: Validate config merge and compile DTBs
-          no_output_timeout: 25m
+          name: Install build dependencies
+          no_output_timeout: 15m
           command: |
             set -euo pipefail
             sudo apt-get update
             sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
               bc bison clang-18 flex libelf-dev libssl-dev lld-18 llvm-18 perl
+      - run:
+          name: Validate config merge and compile DTBs
+          no_output_timeout: 25m
+          command: |
+            set -euo pipefail
 
+            # Heartbeat: a silent step must never be a mystery. Every
+            # 15 s the log gets a timestamp even if make is wedged.
+            ( while sleep 15; do printf 'HB validate %s\n' "$(date -u +%H:%M:%S)"; done ) &
+            HB=$!
+            trap 'kill $HB 2>/dev/null || true' EXIT
+
+            echo "PHASE: defconfig"
             make O="$PWD/out" ARCH=arm64 LLVM=-18 \
               exynos9820-beyond2lte-android_defconfig
+            echo "PHASE: merge fragment"
             scripts/kconfig/merge_config.sh -m -O "$PWD/out" \
               "$PWD/out/.config" \
               arch/arm64/configs/beyond0lte-android.fragment
+            echo "PHASE: olddefconfig"
             make O="$PWD/out" ARCH=arm64 LLVM=-18 olddefconfig
 
             require_config_eq() {
@@ -52,11 +66,22 @@ jobs:
             grep -Fxq '# CONFIG_LOCALVERSION_AUTO is not set'
 
             # DTB compile: catches every DTS syntax/semantic error here.
-            # V=1 keeps output streaming so the no-output watchdog never
-            # trips on a starved runner.
-            make O="$PWD/out" ARCH=arm64 LLVM=-18 V=1 exynos9820-beyond0lte.dtb
+            #
+            # 'make dtbs' is the canonical target: it builds every DTB in
+            # arch/arm64/boot/dts/exynos/Makefile (ours included) and
+            # writes them under $O. The single-file pattern rule
+            # ('make exynos9820-beyond0lte.dtb') recurses into the dts
+            # tree with a target path that does not match the exynos/
+            # subdirectory layout; it wedged this job for 25 minutes with
+            # no output at all. The heartbeat above now makes any future
+            # stall diagnosable instead of a mystery.
+            echo "PHASE: dtbs"
+            make O="$PWD/out" ARCH=arm64 LLVM=-18 -j"$(nproc)" dtbs
+            echo "PHASE: dtb assertions"
             test -s out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
             grep -aFq 'beyond0lte' out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+            grep -aFq 'pause_on_oops=1' out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+            grep -aFq 'loglevel=7' out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
 
             mkdir -p artifacts
             cp out/.config artifacts/kernel.config
@@ -269,14 +294,21 @@ jobs:
               scripts/build-test-initramfs.sh \
               "artifacts/modules/lib/modules/$KERNEL_RELEASE" \
               artifacts/bcm4775-shub.patch \
-              artifacts/redline-test-initramfs.cpio.gz
-            test -s artifacts/redline-test-initramfs.cpio.gz
+              artifacts/beyond0lte-test-initramfs.cpio.gz
+            test -s artifacts/beyond0lte-test-initramfs.cpio.gz
             mkdir -p init-check
-            (cd init-check && zcat ../artifacts/redline-test-initramfs.cpio.gz | cpio -idm --quiet 2>/dev/null)
+            (cd init-check && zcat ../artifacts/beyond0lte-test-initramfs.cpio.gz | cpio -idm --quiet 2>/dev/null)
             grep -Fq 'ICDBG3: INIT ENTERED' init-check/init
             grep -Fq 'WDLOG: petting' init-check/init
             grep -Fq 'PET $p' init-check/init
-            grep -Fq 'exec 1>/dev/kmsg' init-check/init
+            # stdout goes to the raw console; kmsg carries the markers and
+            # the heartbeat. Both channels must be wired before the first
+            # output, or the whole checklist is lost (proven in QEMU).
+            grep -Fq 'exec 1>"$OUT" 2>"$OUT"' init-check/init
+            grep -Fq 'OUT=/dev/kmsg' init-check/init
+            grep -Fq 'OUT=/dev/console' init-check/init
+            # devtmpfs must be mounted before /dev/kmsg is written to.
+            test "$(grep -n 'mount -t devtmpfs devtmpfs /dev' init-check/init | head -1 | cut -d: -f1)" -lt "$(grep -n 'ICDBG3' init-check/init | head -1 | cut -d: -f1)"
             test "$(grep -n 'mount -t proc proc /proc' init-check/init | cut -d: -f1)" -lt "$(grep -n 'proc/sys/kernel/printk' init-check/init | head -1 | cut -d: -f1)"
 
             # Boot image: uniLoader payload (Image + DTB + initramfs).
@@ -289,13 +321,13 @@ jobs:
             test -s uniloader-src/configs/beyond0lte_defconfig
             cp artifacts/Image uniloader-src/blob/Image
             cp artifacts/exynos9820-beyond0lte.dtb uniloader-src/blob/dtb
-            cp artifacts/redline-test-initramfs.cpio.gz uniloader-src/blob/ramdisk
+            cp artifacts/beyond0lte-test-initramfs.cpio.gz uniloader-src/blob/ramdisk
             make -C uniloader-src ARCH=aarch64 LLVM=/usr/lib/llvm-18/bin/ beyond0lte_defconfig
             make -C uniloader-src ARCH=aarch64 LLVM=/usr/lib/llvm-18/bin/ -j"$(nproc)"
             test -s uniloader-src/uniLoader
             python3 scripts/package-boot-img.py \
               uniloader-src/uniLoader \
-              artifacts/redline-test-initramfs.cpio.gz \
+              artifacts/beyond0lte-test-initramfs.cpio.gz \
               artifacts/boot.img
             test -s artifacts/boot.img
 
@@ -309,7 +341,7 @@ jobs:
 
             cd artifacts
             sha256sum Image exynos9820-beyond0lte.dtb boot.img \
-              redline-test-initramfs.cpio.gz kernel.config modules.tar.xz \
+              beyond0lte-test-initramfs.cpio.gz kernel.config modules.tar.xz \
               > SHA256SUMS
             cd ..
             {

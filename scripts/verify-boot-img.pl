@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# Verify a Redline S10e boot.img the way S-Boot and uniLoader will consume it.
+# Verify a mainline S10e boot.img the way S-Boot and uniLoader will consume it.
 #
 # Host-side simulator for the flash and early-boot path:
 #   1. Parses the Android boot header v1 exactly as S-Boot and
@@ -772,7 +772,7 @@ if (defined $rd_blob) {
                   sprintf("line1=%s", $firstline));
             check(index($initdata, "\r") < 0, '/init has LF-only line endings');
             check(index($initdata, "INIT_START") >= 0, '/init has INIT_START marker');
-            if (index($initdata, "redline-boot.log") >= 0) { pass('/init has SD log capture'); }
+            if (index($initdata, "s10e-boot.log") >= 0) { pass('/init has SD log capture'); }
             else { warnf('/init SD log capture absent (pre-V4 image?)'); }
             if (index($initdata, "ALIVE") >= 0) { info('/init has ALIVE heartbeat loop (V11+)'); }
         }
@@ -801,7 +801,7 @@ if (defined $artifacts_dir) {
     my %want = (
         Image                            => $im_blob,
         "exynos9820-beyond0lte.dtb"      => $dtb_blob,
-        "redline-test-initramfs.cpio.gz" => $rd_blob,
+        "beyond0lte-test-initramfs.cpio.gz" => $rd_blob,
     );
     for my $name (sort keys %want) {
         my $want = $want{$name};

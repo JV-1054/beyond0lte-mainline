@@ -2,7 +2,7 @@
 """Assemble an S10e (beyond0lte) boot image around a uniLoader payload.
 
 Header parameters measured on the SM-G970F (installed boot partition,
-Redline S10e candidate, and stock G970FXXUHHXJ6 all parse the same way):
+mainline S10e candidate, and stock G970FXXUHHXJ6 all parse the same way):
 Android header v1 (header_size 1648), 2048-byte pages, no second stage,
 kernel @0x10008000, ramdisk @0x11000000, tags @0x10000100, second_addr 0,
 header_version 1, os_version 0x200001ab (Android 16 patch level, as in
