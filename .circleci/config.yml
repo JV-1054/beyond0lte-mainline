@@ -1,0 +1,180 @@
+version: 2.1
+
+# Build the S10e (beyond0lte) mainline kernel, test initramfs, and the
+# uniLoader boot image. The repository IS the kernel tree (based on
+# Redminote11tech/exynos9820-mainline-android), so every push builds.
+jobs:
+  build-beyond0lte:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: large
+    environment:
+      UNILOADER_REPOSITORY: https://github.com/ivoszbg/uniLoader.git
+      UNILOADER_COMMIT: b562da46f625979f91ef2cd30242d90721d0d185
+      LINEAGE_KERNEL_REPOSITORY: https://github.com/LineageOS/android_kernel_samsung_exynos9820.git
+      LINEAGE_KERNEL_COMMIT: a412cfaf86b980ce35cae96a35f678c8ea551575
+    steps:
+      - checkout
+      - run:
+          name: Build S10e mainline kernel + boot image
+          no_output_timeout: 30m
+          command: |
+            set -euo pipefail
+
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+              bc bison build-essential ca-certificates clang-18 cpio curl file flex git kmod \
+              libelf-dev libncurses-dev libssl-dev lld-18 llvm-18 perl pkg-config \
+              python3 zstd
+
+            export KBUILD_BUILD_USER=mainline
+            export KBUILD_BUILD_HOST=beyond0lte
+            export KBUILD_BUILD_VERSION="${CIRCLE_BUILD_NUM:-1}"
+            export KBUILD_BUILD_TIMESTAMP="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+            export LOCALVERSION=
+
+            mkdir -p artifacts
+
+            # Proven base config (boots Android 16 on beyond2lte) merged
+            # with the S10e identity fragment.
+            make O="$PWD/out" ARCH=arm64 LLVM=-18 \
+              exynos9820-beyond2lte-android_defconfig
+            scripts/kconfig/merge_config.sh -m -O "$PWD/out" \
+              "$PWD/out/.config" \
+              arch/arm64/configs/beyond0lte-android.fragment
+            make O="$PWD/out" ARCH=arm64 LLVM=-18 olddefconfig
+
+            # The base config plus fragment must produce these.
+            require_config_eq() {
+              local expected="$1"
+              local name="${expected%%=*}"
+              local actual
+              actual="$(grep -m1 -E "^${name}=|^# ${name} is not set$" out/.config || true)"
+              if [ "$actual" != "$expected" ]; then
+                printf 'Expected config line: %s\n' "$expected" >&2
+                printf 'Actual config line:   %s\n' "${actual:-<missing>}" >&2
+                exit 1
+              fi
+            }
+            require_config_eq 'CONFIG_ARM64=y'
+            require_config_eq 'CONFIG_ARCH_EXYNOS=y'
+            require_config_eq 'CONFIG_KSU=y'
+            require_config_eq 'CONFIG_DRM_EXYNOS9820_DECON_KMS=y'
+            require_config_eq 'CONFIG_MMC_DW_EXYNOS=y'
+            require_config_eq 'CONFIG_PSTORE_RAM=y'
+            require_config_eq 'CONFIG_PSTORE_CONSOLE=y'
+            require_config_eq 'CONFIG_PSTORE_PMSG=y'
+            grep -Fxq '# CONFIG_PSTORE_COMPRESS is not set' out/.config
+            require_config_eq 'CONFIG_LOCALVERSION="-beyond0lte-mainline-s10e"'
+            grep -Fxq '# CONFIG_LOCALVERSION_AUTO is not set'
+
+            KERNEL_RELEASE="$(make -s -C . O="$PWD/out" ARCH=arm64 LLVM=-18 kernelrelease)"
+            printf 'Kernel release: %s\n' "$KERNEL_RELEASE"
+            case "$KERNEL_RELEASE" in
+              7.2.0-rc2-beyond0lte-mainline-s10e) ;;
+              *) printf 'Unexpected kernel release: %s\n' "$KERNEL_RELEASE" >&2; exit 1 ;;
+            esac
+
+            make O="$PWD/out" ARCH=arm64 LLVM=-18 -j"$(nproc)" Image dtbs modules
+
+            test -s out/arch/arm64/boot/Image
+            grep -aFq "Linux version $KERNEL_RELEASE" out/arch/arm64/boot/Image
+            test -s out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+            grep -aFq 'beyond0lte' out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+            grep -aFq 'pause_on_oops=1' out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+            grep -aFq 'loglevel=7' out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+            grep -aFq 's3c2410_wdt.tmr_atboot=0' out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+
+            cp out/arch/arm64/boot/Image artifacts/Image
+            cp out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb \
+              artifacts/exynos9820-beyond0lte.dtb
+            cp out/.config artifacts/kernel.config
+
+            make O="$PWD/out" ARCH=arm64 LLVM=-18 \
+              INSTALL_MOD_PATH="$PWD/artifacts/modules" modules_install
+            test -d "artifacts/modules/lib/modules/$KERNEL_RELEASE"
+
+            # Test initramfs: busybox + modules + BCM4775 sensor-hub firmware.
+            git init lineage-kernel
+            git -C lineage-kernel remote add origin "$LINEAGE_KERNEL_REPOSITORY"
+            git -C lineage-kernel fetch --depth=1 origin "$LINEAGE_KERNEL_COMMIT"
+            git -C lineage-kernel checkout --detach FETCH_HEAD
+            test "$(git -C lineage-kernel rev-parse HEAD)" = "$LINEAGE_KERNEL_COMMIT"
+            git -C lineage-kernel show HEAD:drivers/sensorhub/brcm/bbdpl/p_os/bbd_patch_file_beyond.h \
+              > artifacts/bcm4775-shub.patch
+            grep -Fq '<AsicVersion=0x004775B0>' artifacts/bcm4775-shub.patch
+            mkdir -p busybox-arm64
+            BUSYBOX_DEB="busybox-static_1.37.0-7ubuntu1.2_arm64.deb"
+            curl -fsSL --retry 3 -o "busybox-arm64/$BUSYBOX_DEB" \
+              "https://ports.ubuntu.com/ubuntu-ports/pool/main/b/busybox/$BUSYBOX_DEB"
+            dpkg-deb -x "busybox-arm64/$BUSYBOX_DEB" busybox-arm64/root
+            BUSYBOX_BIN="$(find busybox-arm64/root -type f -name busybox | head -n 1)"
+            test -n "$BUSYBOX_BIN"
+            file "$BUSYBOX_BIN" | grep -Fq 'ARM aarch64'
+            file "$BUSYBOX_BIN" | grep -Fq 'statically linked'
+            BUSYBOX_BIN="$PWD/$BUSYBOX_BIN" \
+              scripts/build-test-initramfs.sh \
+              "artifacts/modules/lib/modules/$KERNEL_RELEASE" \
+              artifacts/bcm4775-shub.patch \
+              artifacts/redline-test-initramfs.cpio.gz
+            test -s artifacts/redline-test-initramfs.cpio.gz
+            mkdir -p init-check
+            (cd init-check && zcat ../artifacts/redline-test-initramfs.cpio.gz | cpio -idm --quiet 2>/dev/null)
+            grep -Fq 'ICDBG3: INIT ENTERED' init-check/init
+            grep -Fq 'WDLOG: petting' init-check/init
+            grep -Fq 'PET $p' init-check/init
+            grep -Fq 'exec 1>/dev/kmsg' init-check/init
+            test "$(grep -n 'mount -t proc proc /proc' init-check/init | cut -d: -f1)" -lt "$(grep -n 'proc/sys/kernel/printk' init-check/init | head -1 | cut -d: -f1)"
+
+            # Boot image: uniLoader payload (Image + DTB + initramfs).
+            git init uniloader-src
+            git -C uniloader-src remote add origin "$UNILOADER_REPOSITORY"
+            git -C uniloader-src fetch --depth=1 origin "$UNILOADER_COMMIT"
+            git -C uniloader-src checkout --detach FETCH_HEAD
+            test "$(git -C uniloader-src rev-parse HEAD)" = "$UNILOADER_COMMIT"
+            git -C uniloader-src apply "$PWD/.circleci/uniloader-beyond0lte.patch"
+            test -s uniloader-src/configs/beyond0lte_defconfig
+            cp artifacts/Image uniloader-src/blob/Image
+            cp artifacts/exynos9820-beyond0lte.dtb uniloader-src/blob/dtb
+            cp artifacts/redline-test-initramfs.cpio.gz uniloader-src/blob/ramdisk
+            make -C uniloader-src ARCH=aarch64 LLVM=/usr/lib/llvm-18/bin/ beyond0lte_defconfig
+            make -C uniloader-src ARCH=aarch64 LLVM=/usr/lib/llvm-18/bin/ -j"$(nproc)"
+            test -s uniloader-src/uniLoader
+            python3 scripts/package-boot-img.py \
+              uniloader-src/uniLoader \
+              artifacts/redline-test-initramfs.cpio.gz \
+              artifacts/boot.img
+            test -s artifacts/boot.img
+
+            # Host-side S-Boot/uniLoader simulator before anything flashes.
+            perl scripts/verify-boot-img.pl artifacts/boot.img --artifacts artifacts
+
+            # Drop the huge modules tree from artifact upload; ship the
+            # tarball instead.
+            tar -cJf artifacts/modules.tar.xz -C artifacts modules
+            rm -rf artifacts/modules
+
+            cd artifacts
+            sha256sum Image exynos9820-beyond0lte.dtb boot.img \
+              redline-test-initramfs.cpio.gz kernel.config modules.tar.xz \
+              > SHA256SUMS
+            cd ..
+            {
+              printf 'Kernel identity: mainline S10e (beyond0lte)\n'
+              printf 'Kernel release: %s\n' "$KERNEL_RELEASE"
+              printf 'Kernel build identity: mainline@beyond0lte #%s\n' "${CIRCLE_BUILD_NUM:-1}"
+              printf 'Kernel build timestamp: %s\n' "$KBUILD_BUILD_TIMESTAMP"
+              printf 'CircleCI build number: %s\n' "${CIRCLE_BUILD_NUM:-unknown}"
+              printf 'CI repository commit: %s\n' "${CIRCLE_SHA1:-unknown}"
+              printf 'Device: Samsung Galaxy S10e (SM-G970F, beyond0lte)\n'
+              printf 'Base: Redminote11tech/exynos9820-mainline-android\n'
+              printf 'Root integration: KSU Next (in-tree drivers/kernelsu)\n'
+              printf 'Display: simple-framebuffer handover (panel driver later)\n'
+              printf 'Bootloader payload: uniLoader %s + .circleci/uniloader-beyond0lte.patch\n' "$UNILOADER_COMMIT"
+              printf 'Compiler: %s\n' "$(clang-18 --version | sed -n '1p')"
+            } > artifacts/BUILD-INFO.txt
+
+workflows:
+  build:
+    jobs:
+      - build-beyond0lte
