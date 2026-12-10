@@ -1,0 +1,34 @@
+# KazeSU + KPM for the S10e. The pinned Redline android fragment sets
+# CONFIG_KSU=y but leaves KPM off; this CI-local fragment enables it.
+# CONFIG_KPM already selects KALLSYMS/KALLSYMS_ALL; they are asserted
+# explicitly so a silent config drop cannot ship a broken KPM build.
+# CONFIG_HEADERS_INSTALL lets KazeSU build its preinit runner against the
+# exported UAPI headers.
+CONFIG_KPM=y
+CONFIG_KALLSYMS=y
+CONFIG_KALLSYMS_ALL=y
+CONFIG_HEADERS_INSTALL=y
+
+# The V2 test boot froze right after the built-in brcmfmac driver failed
+# to load brcmfmac4375-pcie firmware: the test initramfs ships none, so
+# request_firmware_direct() fails at once and the driver takes the
+# fw_crashed -> coredump -> bus_reset path, and that work is never
+# cancelled before the driver is released. Keep PCIe WiFi out of the
+# test kernel until firmware packaging exists. Stock firmware sits in
+# /vendor/firmware as bcmdhd_sta.bin_b1 / nvram.txt_CS01_semco_b1 /
+# bcmdhd_clm.blob -- different names, unverified against this driver.
+# CONFIG_BRCMFMAC is not set
+
+# Report a task stuck in uninterruptible sleep after 60s, not 120s, so
+# a hung probe reaches dmesg (and the pstore console) sooner.
+CONFIG_DEFAULT_HUNG_TASK_TIMEOUT=60
+
+# Plain pstore records: compressed crash dumps land in recovery as
+# unreadable .enc.z blobs; plain dmesg records stay readable.
+# CONFIG_PSTORE_COMPRESS is not set
+
+# V12 bisect: DECON driver off. V10/V11 die right at /init exec
+# with a crash dump but a frozen console record — consistent with
+# an fbcon write into DECON atomic commit oopsing under
+# console_lock on PID1's first tty0 write. Plain simplefb console.
+# CONFIG_DRM_EXYNOS9820_DECON_KMS is not set
