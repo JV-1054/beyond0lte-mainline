@@ -116,17 +116,20 @@ jobs:
             test -s qemu-initramfs.cpio.gz
 
             # Boot and require the full diagnostic choreography on serial.
-            # Keep the serial log as an artifact even on failure, and
-            # report every assertion by name.
-            echo "BOOT: starting qemu (90 s budget)"
-            timeout 90 qemu-system-aarch64 \
-              -M virt -cpu cortex-a57 -m 1G -nographic \
+            # qemu must NOT touch stdio: CircleCI's stdio is not a real
+            # terminal and the -nographic stdio chardev hangs there with
+            # zero output. Serial goes straight to a file instead.
+            echo "BOOT: starting qemu (150 s budget)"
+            timeout 150 qemu-system-aarch64 \
+              -M virt -cpu cortex-a57 -m 1G \
+              -display none -monitor none -serial file:qemu-serial.log \
               -kernel qemu-Image \
               -initrd qemu-initramfs.cpio.gz \
               -append 'console=ttyAMA0 loglevel=7 rdinit=/init' \
-              > qemu-serial.log 2>&1 || true
-            echo "BOOT: qemu finished, log size $(stat -c %s qemu-serial.log 2>/dev/null || echo MISSING)"
-            test -s qemu-serial.log || { echo 'FAIL: qemu produced no serial output'; head -c 2000 qemu-serial.log 2>/dev/null; exit 1; }
+              </dev/null > qemu-stderr.log 2>&1 || true
+            echo "BOOT: qemu exit, serial log size $(stat -c %s qemu-serial.log 2>/dev/null || echo MISSING), stderr:"
+            head -c 1000 qemu-stderr.log 2>/dev/null
+            test -s qemu-serial.log || { echo 'FAIL: qemu produced no serial output'; exit 1; }
             echo "BOOT: serial log head:"
             head -c 1200 qemu-serial.log
             mkdir -p artifacts
