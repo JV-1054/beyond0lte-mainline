@@ -2,7 +2,7 @@
   <img src="assets/icon.svg" width="96" height="96" alt="Mainline Linux for the Galaxy S10e">
 </div>
 
-<h1 align="center">Mainline Linux 7.2 — Galaxy S10e</h1>
+<h1 align="center">Redline 7.2 — Galaxy S10e</h1>
 
 <p align="center">
   Linux 7.2-rc2 for the Samsung Galaxy S10e.<br>
