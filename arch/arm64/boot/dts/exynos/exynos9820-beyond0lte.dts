@@ -6,6 +6,7 @@
  */
 
 /dts-v1/;
+#include <dt-bindings/usb/pd.h>
 #include "exynos9820-common.dtsi"
 
 / {
@@ -114,4 +115,77 @@
 	compatible = "simple-battery";
 	constant-charge-current-max-microamp = <1500000>;
 	charge-full-design-microamp-hours = <3100000>;
+};
+
+/* USB-C.
+ *
+ * The base tree already brings up the DWC3 in peripheral mode: the
+ * controller at 0x10c00000 and the combo PHY at 0x10b00000 are both
+ * "okay". What is missing is the other half of the port - the Type-C
+ * controller that owns the CC lines, decides the role and switches VBUS
+ * over. Without it the DWC3 sits there as a device with no 5 V on the
+ * port, and the host sees nothing.
+ *
+ * The S10e carries the same max77705 USB-C/PD part as the S10+ (the
+ * vendor device tree puts it at 0x66 on hsi2c45, which is the same
+ * address the base tree uses), so the porting of that chip's firmware
+ * applies here unchanged: the charger at 0x69 owns the OTG VBUS
+ * regulator, and the Type-C function at 0x25 drives the port.
+ *
+ * With this in place the phone can be a USB device, which is what the
+ * CDC-ACM gadget in the test initramfs hangs off. */
+&max77705_charger {
+	max77705_otg_vbus: usb-otg-vbus {
+		regulator-name = "usb_otg_vbus";
+	};
+};
+
+&hsi2c45 {
+	typec@25 {
+		compatible = "maxim,max77705-usbc";
+		reg = <0x25>;
+		interrupt-parent = <&max77705>;
+		interrupts = <3>;
+		vbus-supply = <&max77705_otg_vbus>;
+		maxim,charger = <&max77705_charger>;
+
+		connector {
+			compatible = "usb-c-connector";
+			label = "USB-C";
+			power-role = "dual";
+			data-role = "dual";
+			try-power-role = "sink";
+			sink-pdos = <PDO_FIXED(5000, 3000, PDO_FIXED_DUAL_ROLE |
+						PDO_FIXED_HIGHER_CAP |
+						PDO_FIXED_USB_COMM |
+						PDO_FIXED_DATA_SWAP)
+				     PDO_FIXED(9000, 1670, 0)>;
+			op-sink-microwatt = <15000000>;
+
+			ports {
+				#address-cells = <0>;
+				#size-cells = <0>;
+
+				port@0 {
+					reg = <0>;
+
+					max77705_typec_hs: endpoint {
+						remote-endpoint = <&usbdrd_dwc3_hs>;
+					};
+				};
+			};
+		};
+	};
+};
+
+&usbdrd_dwc3 {
+	dr_mode = "otg";
+	usb-role-switch;
+	role-switch-default-mode = "peripheral";
+
+	port {
+		usbdrd_dwc3_hs: endpoint {
+			remote-endpoint = <&max77705_typec_hs>;
+		};
+	};
 };

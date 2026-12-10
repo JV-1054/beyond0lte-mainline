@@ -104,6 +104,36 @@ adb shell 'cat /sys/fs/pstore/dmesg-ramoops-0'
 Do not hold the power button to restart the phone to get there: that is a
 power cut, and the records are gone with the DRAM. Use a warm reboot.
 
+#### What the rings turn out to hold
+
+The rings are not emptied by a reboot, so the first thing the test
+initramfs prints after a flash is the console of the system that ran
+before it. On the handset that was the stock Android, and its log ended
+with a soft lockup in the Broadcom WiFi driver:
+
+```
+INFO: task kworker/u16:2 blocked for more than 120 seconds.
+  bcmdhd_h2d_block_tmo+0x14/0x40
+  mtd_blktrans_erase+0x40/0x60
+  mtd_erase+0x50/0x60
+```
+
+That trace is not ours, and it is worth being precise about why, because
+the version string in the middle of it is ours: the ramoops console is
+one ring in DRAM, and the new kernel keeps appending where the old one
+stopped, so the two logs end up in one continuous buffer and are read
+back as one file.
+
+The driver itself is not in this kernel at all. The stock kernel has
+`CONFIG_BCM4375=y` and ships `bcmdhd_101_16`; this tree has neither the
+symbol nor the source (`brcmfmac` is off, and `bcmdhd_h2d_block_tmo`,
+`hci_bdwrite` and `ptko` appear nowhere in it), and the test initramfs
+ships three modules: `dm-crypt`, `ttynull` and `efivarfs`.
+
+So the way to read the console of a previous boot is the way the rings
+are meant to be read, and the noise in it belongs to whoever ran before
+us.
+
 ### Getting back without a person
 
 The Exynos 9820 device tree carries a reboot-mode node (`exynos9820.dtsi`,

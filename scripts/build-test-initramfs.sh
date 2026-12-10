@@ -153,6 +153,91 @@ cat /proc/cmdline
 echo "MARKER: INIT_START"
 echo "MARKER: INIT_START" > "$OUT" 2>/dev/null
 
+# --- USB gadget ---------------------------------------------------------
+#
+# The DWC3 in the device tree is a USB *controller*; on its own it makes
+# the phone a device that says nothing. A gadget is what gives it a
+# personality: here a pair of CDC-ACM ports, so the host gets
+#
+#   COM/ACM 0  the kernel log, mirrored as text
+#   COM/ACM 1  a root shell on the phone
+#
+# That is the difference between photographing the screen and reading the
+# log, and between asking the phone to reboot and asking nicely.
+echo "--- USB gadget ---"
+GADGET=/sys/kernel/config/usb_gadget/redline
+UDC_NAME=""
+# The controller registers its UDC from an initcall, but a deferred probe
+# (the PHY can be late) means the node may not be there yet.
+i=0
+while [ $i -lt 15 ]; do
+  for u in /sys/class/udc/*; do
+    if [ -e "$u" ]; then UDC_NAME=$(basename "$u"); break; fi
+  done
+  [ -n "$UDC_NAME" ] && break
+  sleep 1
+  i=$((i+1))
+done
+echo "USBGADGET: udc=${UDC_NAME:-none}"
+if [ -n "$UDC_NAME" ] && { mkdir -p /sys/kernel/config 2>/dev/null; mount -t configfs none /sys/kernel/config 2>/dev/null; }; then
+  if mkdir -p "$GADGET" 2>/dev/null; then
+    echo 0x04e8 > "$GADGET/idVendor" 2>/dev/null
+    echo 0x6860 > "$GADGET/idProduct" 2>/dev/null
+    mkdir -p "$GADGET/strings/0x409" 2>/dev/null
+    echo "Redline 7.2" > "$GADGET/strings/0x409/serialnumber" 2>/dev/null
+    echo "Redline 7.2 mainline" > "$GADGET/strings/0x409/product" 2>/dev/null
+    mkdir -p "$GADGET/functions/acm.usb0" "$GADGET/functions/acm.usb1" 2>/dev/null
+    mkdir -p "$GADGET/configs/c.1/strings/0x409" 2>/dev/null
+    echo "Redline console" > "$GADGET/configs/c.1/strings/0x409/configuration" 2>/dev/null
+    ln -s functions/acm.usb0 "$GADGET/configs/c.1/acm.usb0" 2>/dev/null
+    ln -s functions/acm.usb1 "$GADGET/configs/c.1/acm.usb1" 2>/dev/null
+    if echo "$UDC_NAME" > "$GADGET/UDC" 2>/dev/null; then
+      echo "USBGADGET: bound to $UDC_NAME"
+    else
+      echo "USBGADGET: bind to $UDC_NAME refused"
+    fi
+  else
+    echo "USBGADGET: configfs gadget directory refused"
+  fi
+else
+  echo "USBGADGET: no UDC or no configfs"
+fi
+
+# The tty nodes appear once the function is created and the device node
+# is picked up by devtmpfs.
+i=0
+while [ $i -lt 10 ] && [ ! -c /dev/ttyGS0 ]; do
+  sleep 1
+  i=$((i+1))
+done
+ls -l /dev/ttyGS* 2>/dev/null
+echo "MARKER: USBGADGET_READY" > "$OUT" 2>/dev/null
+
+# Port 0: the kernel log, as text, forever. Reading /dev/kmsg starts at
+# the oldest message still in the ring, so the host sees the whole boot
+# and then everything after it.
+if [ -c /dev/ttyGS0 ] && [ -c /dev/kmsg ]; then
+  (
+    while true; do
+      cat /dev/kmsg 2>/dev/null | while IFS= read -r line; do
+        printf '%s\n' "$line" > /dev/ttyGS0 2>/dev/null || break
+      done
+      sleep 1
+    done
+  ) &
+fi
+
+# Port 1: a shell. With this the phone can be told to go back to the
+# download port without anyone touching the keys.
+if [ -c /dev/ttyGS1 ]; then
+  (
+    while true; do
+      sh -i < /dev/ttyGS1 > /dev/ttyGS1 2>&1
+      sleep 1
+    done
+  ) &
+fi
+
 echo "--- sdcard log capture ---"
 mkdir -p /mnt/sd
 SDDEV=""

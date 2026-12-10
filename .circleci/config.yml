@@ -187,7 +187,8 @@ jobs:
             fail=0
             for pat in 'Linux version' 'ICDBG3: INIT ENTERED' \
                        'WDLOG: petting loop running' 'WDLOG: missing' \
-                       'MARKER: INIT_COMPLETE' 'ALIVE 1'; do
+                       'MARKER: INIT_COMPLETE' 'ALIVE 1' \
+                       'USBGADGET:' 'MARKER: USBGADGET_READY'; do
               if grep -aq "$pat" qemu-serial.log; then
                 echo "PASS: $pat"
               else
