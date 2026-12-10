@@ -104,6 +104,45 @@ adb shell 'cat /sys/fs/pstore/dmesg-ramoops-0'
 Do not hold the power button to restart the phone to get there: that is a
 power cut, and the records are gone with the DRAM. Use a warm reboot.
 
+### Reading it back while it is still running
+
+The rings are a way of reading the log *after* the fact. While the kernel
+is running, the only channel is the framebuffer console, which means a
+photograph of the screen. That is workable and it is what this project
+has been doing, but it is the reason for the USB gadget.
+
+The DWC3 controller was already in the device tree, enabled, in peripheral
+mode, with the combo PHY next to it. What was missing was the far side of
+the cable: nobody owned the Type-C port, so no role was ever negotiated
+and no 5 V reached the connector.
+
+The S10e carries the same max77705 USB-C/PD part as the S10+ (the vendor
+device tree puts it at `0x66` on `hsi2c45`, which is the address the base
+tree already uses), so the porting of that chip's firmware applies here
+unchanged: the charger at `0x69` owns the OTG VBUS regulator, the Type-C
+function at `0x25` owns the port, and the DWC3 is told to switch roles
+through the `usb-role-switch` property.
+
+On top of that the test initramfs creates a CDC-ACM gadget and binds it
+to the controller:
+
+```sh
+# what the phone looks like on the host
+ls /dev/ttyACM*
+```
+
+Two ports come up:
+
+| Port | What it is |
+| --- | --- |
+| `ttyACM0` | the kernel log, mirrored from `/dev/kmsg` as plain text |
+| `ttyACM1` | a root shell on the phone |
+
+The log port turns "photograph the screen" into "read the log". The shell
+port turns "hold a key to get to the download port" into "type
+`/bin/reboot-cmd download`". Both are guarded: if the controller does
+not come up, the initramfs says so and carries on.
+
 #### What the rings turn out to hold
 
 The rings are not emptied by a reboot, so the first thing the test
