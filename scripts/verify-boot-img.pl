@@ -526,6 +526,12 @@ if (defined $dtb_blob) {
                          sprintf("%s base=%s size=%s (console=%s pmsg=%s record=%s)",
                              $p, hex64($rp[0][0]), hex64($rp[0][1]), hex64($csz), hex64($psz), hex64($rsz)));
                 }
+                check($rp[0][0] == 0xeb308000, 'ramoops at the proven 0xeb308000 (stock-readable window)',
+                      hex64($rp[0][0]));
+                check($csz == 0x4000, 'ramoops console-size 0x4000 (larger rings break stock readback)',
+                      hex64($csz));
+                check($psz == 0x4000, 'ramoops pmsg-size 0x4000', hex64($psz));
+                check($rsz == 0x4000, 'ramoops record-size 0x4000', hex64($rsz));
             }
             next unless exists $nd->{props}{'no-map'} && exists $nd->{props}{reg};
             for my $pair (parse_reg_pairs($nd)) {
