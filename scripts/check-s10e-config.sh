@@ -1,0 +1,73 @@
+#!/bin/sh
+# Assert the S10e (beyond0lte) kernel configuration.
+#
+# Single source of truth for the config gate: both the validate job and
+# the build job call this, so the two can never drift apart again.
+#
+# Every check prints PASS or FAIL, and the FAIL path shows the offending
+# lines. A bare 'grep -Fxq' under 'set -e' aborts a CI job with no
+# explanation at all - that is exactly what bit us.
+#
+# Usage: scripts/check-s10e-config.sh <path-to-.config>
+
+set -u
+
+CONFIG=${1:-out/.config}
+
+if [ ! -r "$CONFIG" ]; then
+	printf 'FAIL: config not readable: %s\n' "$CONFIG" >&2
+	exit 1
+fi
+
+fail=0
+
+# The value must be exactly this line.
+require() {
+	if grep -Fxq -- "$1" "$CONFIG"; then
+		printf 'PASS: %s\n' "$1"
+	else
+		printf 'FAIL: expected config line: %s\n' "$1" >&2
+		printf '      actual: %s\n' \
+			"$(grep -m1 -E "^$(printf '%s' "${1%%=*}" | sed 's/[.[\*^$]/\\&/g')=|^# $(printf '%s' "${1%%=*}" | sed 's/[.[\*^$]/\\&/g') is not set$" "$CONFIG" || echo '<missing>')" >&2
+		fail=1
+	fi
+}
+
+# The symbol must not be enabled. It may be absent from .config or
+# explicitly unset - both are fine. Only '=y' is a failure.
+require_not_enabled() {
+	if grep -q -- "^$1=y" "$CONFIG"; then
+		printf 'FAIL: %s must not be enabled\n' "$1" >&2
+		grep -n -- "^$1" "$CONFIG" >&2 || true
+		fail=1
+	else
+		printf 'PASS: %s not enabled\n' "$1"
+	fi
+}
+
+require 'CONFIG_ARM64=y'
+require 'CONFIG_ARCH_EXYNOS=y'
+require 'CONFIG_KSU=y'
+require 'CONFIG_MMC_DW_EXYNOS=y'
+require 'CONFIG_PSTORE_RAM=y'
+require 'CONFIG_PSTORE_CONSOLE=y'
+require 'CONFIG_PSTORE_PMSG=y'
+require 'CONFIG_LOCALVERSION="-beyond0lte-mainline-s10e"'
+
+require_not_enabled CONFIG_PSTORE_COMPRESS
+require_not_enabled CONFIG_BRCMFMAC
+require_not_enabled CONFIG_LOCALVERSION_AUTO
+require_not_enabled CONFIG_BT
+
+# The digest is printed unconditionally: when a check above fails, the
+# log itself shows what the configuration actually looks like.
+printf -- '--- config digest ---\n'
+grep -E 'LOCALVERSION|PSTORE|BRCMFMAC|^CONFIG_BT=|KSU|MMC_DW_EXYNOS|ARCH_EXYNOS' \
+	"$CONFIG" || printf '(no matching lines)\n'
+printf -- '--- end digest ---\n'
+
+if [ "$fail" -ne 0 ]; then
+	printf 'CONFIG ASSERTIONS FAILED\n' >&2
+	exit 1
+fi
+printf 'ALL CONFIG ASSERTIONS PASSED\n'

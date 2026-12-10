@@ -42,28 +42,11 @@ jobs:
             echo "PHASE: olddefconfig"
             make O="$PWD/out" ARCH=arm64 LLVM=-18 olddefconfig
 
-            require_config_eq() {
-              local expected="$1"
-              local name="${expected%%=*}"
-              local actual
-              actual="$(grep -m1 -E "^${name}=|^# ${name} is not set$" out/.config || true)"
-              if [ "$actual" != "$expected" ]; then
-                printf 'Expected config line: %s\n' "$expected" >&2
-                printf 'Actual config line:   %s\n' "${actual:-<missing>}" >&2
-                exit 1
-              fi
-            }
-            require_config_eq 'CONFIG_ARM64=y'
-            require_config_eq 'CONFIG_ARCH_EXYNOS=y'
-            require_config_eq 'CONFIG_KSU=y'
-            require_config_eq 'CONFIG_MMC_DW_EXYNOS=y'
-            require_config_eq 'CONFIG_PSTORE_RAM=y'
-            require_config_eq 'CONFIG_PSTORE_CONSOLE=y'
-            require_config_eq 'CONFIG_PSTORE_PMSG=y'
-            grep -Fxq '# CONFIG_PSTORE_COMPRESS is not set' out/.config
-            grep -Fxq '# CONFIG_BRCMFMAC is not set' out/.config
-            require_config_eq 'CONFIG_LOCALVERSION="-beyond0lte-mainline-s10e"'
-            grep -Fxq '# CONFIG_LOCALVERSION_AUTO is not set'
+            # Config gate: shared with the build job so the two cannot
+            # drift. Every check prints PASS or FAIL and the digest is
+            # printed unconditionally.
+            echo "PHASE: config assertions"
+            scripts/check-s10e-config.sh out/.config
 
             # DTB compile: catches every DTS syntax/semantic error here.
             #
@@ -87,6 +70,12 @@ jobs:
             cp out/.config artifacts/kernel.config
             cp out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb \
               artifacts/exynos9820-beyond0lte.dtb
+      - store_artifacts:
+          path: artifacts
+          destination: validate
+      - store_artifacts:
+          path: out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+          destination: validate
 
   # Fast gate (~4 min): the initramfs /init logic runs in QEMU on a
   # generic aarch64 kernel before any kernel compile is paid for.
@@ -222,29 +211,9 @@ jobs:
               arch/arm64/configs/beyond0lte-android.fragment
             make O="$PWD/out" ARCH=arm64 LLVM=-18 olddefconfig
 
-            # The base config plus fragment must produce these.
-            require_config_eq() {
-              local expected="$1"
-              local name="${expected%%=*}"
-              local actual
-              actual="$(grep -m1 -E "^${name}=|^# ${name} is not set$" out/.config || true)"
-              if [ "$actual" != "$expected" ]; then
-                printf 'Expected config line: %s\n' "$expected" >&2
-                printf 'Actual config line:   %s\n' "${actual:-<missing>}" >&2
-                exit 1
-              fi
-            }
-            require_config_eq 'CONFIG_ARM64=y'
-            require_config_eq 'CONFIG_ARCH_EXYNOS=y'
-            require_config_eq 'CONFIG_KSU=y'
-            require_config_eq 'CONFIG_MMC_DW_EXYNOS=y'
-            require_config_eq 'CONFIG_PSTORE_RAM=y'
-            require_config_eq 'CONFIG_PSTORE_CONSOLE=y'
-            require_config_eq 'CONFIG_PSTORE_PMSG=y'
-            grep -Fxq '# CONFIG_PSTORE_COMPRESS is not set' out/.config
-            grep -Fxq '# CONFIG_BRCMFMAC is not set' out/.config
-            require_config_eq 'CONFIG_LOCALVERSION="-beyond0lte-mainline-s10e"'
-            grep -Fxq '# CONFIG_LOCALVERSION_AUTO is not set'
+            # The base config plus fragment must produce these. Shared
+            # with the validate job so the two cannot drift.
+            scripts/check-s10e-config.sh out/.config
 
             KERNEL_RELEASE="$(make -s -C . O="$PWD/out" ARCH=arm64 LLVM=-18 kernelrelease)"
             printf 'Kernel release: %s\n' "$KERNEL_RELEASE"
