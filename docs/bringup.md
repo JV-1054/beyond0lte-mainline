@@ -101,6 +101,28 @@ adb shell 'cat /sys/fs/pstore/dmesg-ramoops-0'
 Do not hold the power button to restart the phone to get there: that is a
 power cut, and the records are gone with the DRAM. Use a warm reboot.
 
+### Getting back without a person
+
+The Exynos 9820 device tree carries a reboot-mode node (`exynos9820.dtsi`,
+offset `0x080c` in the PMU system controller) with the four magics the
+bootloader understands: `mode-download`, `mode-charging`, `mode-recovery`
+and `mode-bootloader`. `CONFIG_SYSCON_REBOOT_MODE=y` is in the base
+configuration, and the driver publishes the modes it found at
+`/sys/class/reboot-mode/syscon-reboot-mode/modes`.
+
+The register is written by the reboot notifier, so a running kernel can
+hand the phone over:
+
+```sh
+reboot recovery   # boot recovery - what has adb
+reboot download   # back to the download port for Odin
+```
+
+The command string is looked up in the device tree, no sysfs write is
+needed, and no human has to hold a key combination. A warm reboot keeps
+the ramoops rings alive, so this is also the way to collect the previous
+boot's console log without power cycling the handset.
+
 ## 7. Rollback
 
 If the test image does not come up, flash the known-good boot image back
