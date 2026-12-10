@@ -9,7 +9,7 @@ jobs:
   validate:
     machine:
       image: ubuntu-2404:current
-    resource_class: large
+    resource_class: medium
     steps:
       - checkout
       - run:
@@ -208,7 +208,10 @@ jobs:
   build-beyond0lte:
     machine:
       image: ubuntu-2404:current
-    resource_class: large
+    # The kernel compile is the slow part and it is -j$(nproc), so the
+    # cores are what it wants: xlarge is 8 vCPU against large's 4, and
+    # the wall time of the build job halves.
+    resource_class: xlarge
     environment:
       UNILOADER_REPOSITORY: https://github.com/ivoszbg/uniLoader.git
       UNILOADER_COMMIT: b562da46f625979f91ef2cd30242d90721d0d185
