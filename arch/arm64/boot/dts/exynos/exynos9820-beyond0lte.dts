@@ -13,13 +13,17 @@
 	compatible = "samsung,beyond0lte", "samsung,exynos9820";
 	chassis-type = "handset";
 
-	/* 6 GB DRAM: three 2 GB banks (stock S-Boot /memory layout,
-	 * SM-G970F 6 GB variant). */
+	/* 6 GB DRAM, EXACT stock S-Boot handover layout (SM-G970F 6 GB:
+	 * sec_debug.dram_info=01,07,00,6G). The high banks live at
+	 * 0x880000000/0x900000000, NOT 0x100000000. The low region is
+	 * fragmented by firmware carveouts (camera, modem, EL2). */
 	memory@80000000 {
 		device_type = "memory";
-		reg = <0x0 0x80000000 0x80000000>,
-		      <0x0 0x880000000 0x80000000>,
-		      <0x0 0x900000000 0x80000000>;
+		reg = <0x0 0x80000000 0x0 0x3ab00000>,	/* 933 MB */
+		      <0x0 0xc0000000 0x0 0x20000000>,	/* 512 MB */
+		      <0x0 0xe1900000 0x0 0x1e700000>,	/* 487 MB */
+		      <0x8 0x80000000 0x0 0x80000000>,	/* 2 GB */
+		      <0x9 0x00000000 0x0 0x80000000>;	/* 2 GB */
 	};
 
 	chosen {
@@ -53,6 +57,37 @@
 		};
 	};
 };
+
+	/* S10e-specific memory carveouts from the stock handover DT
+	 * (harvest 2026-12-10). The common tree reserves S10+ addresses;
+	 * the S10e EL2 early memory, camera ION heaps, and the rdx bootdev
+	 * region live elsewhere. */
+	reserved-memory {
+		/delete-node/ el2_earlymem@9fd800000;
+
+		/* Stock: el2_earlymem 0x97e000000 + 0x2000000 */
+		el2_earlymem@97e000000 {
+			reg = <0x9 0x7e000000 0x0 0x2000000>;
+			no-map;
+		};
+
+		/* Stock ION camera heaps inside low System RAM. */
+		camera_contig@98200000 {
+			reg = <0x0 0x98200000 0x0 0xe00000>;
+			no-map;
+		};
+
+		camera@99000000 {
+			reg = <0x0 0x99000000 0x0 0xe400000>;
+			no-map;
+		};
+
+		/* Firmware rdx bootdev log region in the first high bank. */
+		sec_rdx_bootdev@880000000 {
+			reg = <0x8 0x80000000 0x0 0xad00000>;
+			no-map;
+		};
+	};
 
 &battery {
 	compatible = "simple-battery";

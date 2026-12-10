@@ -539,6 +539,34 @@ if (defined $dtb_blob) {
             my $end = $base + $size;
             return scalar(grep { $base >= $_->[0] && $end <= $_->[1] } @mem_ranges);
         };
+
+        # --- S10e memory layout assertions (stock handover DT ground truth) ---
+        # sec_debug.dram_info=01,07,00,6G; five banks, high DRAM at
+        # 0x880000000/0x900000000 (NOT 0x100000000 like the S10+ 12G maps).
+        my $mem_total = 0;
+        my $has_bank = sub {
+            my ($base, $size) = @_;
+            return scalar(grep { $_->[0] == $base && $_->[1] == $base + $size } @mem_ranges);
+        };
+        $mem_total += $_->[1] - $_->[0] for @mem_ranges;
+        check($mem_total == 0x179500000,
+              'DT memory totals 6 GB (0x179500000, stock S10e layout)', hex64($mem_total));
+        check($has_bank->(0x80000000, 0x3ab00000) == 1, 'memory bank 0x80000000 + 933 MB',
+              hex64($mem_total));
+        check($has_bank->(0xc0000000, 0x20000000) == 1, 'memory bank 0xc0000000 + 512 MB');
+        check($has_bank->(0xe1900000, 0x1e700000) == 1, 'memory bank 0xe1900000 + 487 MB');
+        check($has_bank->(0x880000000, 0x80000000) == 1, 'memory bank 0x880000000 + 2 GB (high)');
+        check($has_bank->(0x900000000, 0x80000000) == 1, 'memory bank 0x900000000 + 2 GB (high)');
+        check(!grep { $_->[0] == 0x100000000 } @mem_ranges,
+              'no phantom 0x100000000 bank (S10+ layout regression trap)');
+        for my $need (['camera_contig@98200000', 0x98200000, 0xe00000],
+                      ['camera@99000000',         0x99000000, 0xe400000],
+                      ['el2_earlymem',            0x97e000000, 0x2000000],
+                      ['sec_rdx_bootdev',         0x880000000, 0xad00000]) {
+            my ($name, $base, $size) = @$need;
+            my $ok = grep { $_->[2] =~ /\Q$name\E/ && $_->[0] == $base && $_->[1] == $base + $size } @nomap_rsv;
+            check($ok, "stock carveout reserved no-map: $name", $ok ? '' : 'missing');
+        }
         my $nomap_hits = sub {
             my ($base, $size, $ignore_re) = @_;
             my $end = $base + $size;
