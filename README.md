@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/icon.svg" width="96" height="96" alt="Mainline Linux for the Galaxy S10e">
+  <img src="assets/icon.svg" width="96" height="96" alt="Redline 7.2 for the Galaxy S10e">
 </div>
 
 <h1 align="center">Redline 7.2 — Galaxy S10e</h1>
@@ -161,5 +161,6 @@ the patch headers and the pinned upstreams.
 ## Keywords
 
 Samsung Galaxy S10e, SM-G970F, beyond0lte, Exynos 9820, mainline Linux,
+Redline 7.2,
 7.2-rc2, device tree, boot.img, uniLoader, Odin, KernelSU, pstore, ramoops,
 simple-framebuffer, DECON, sensor hub, BCM4775, bring-up.
