@@ -27,13 +27,6 @@ setup: true
 orbs:
   continuation: circleci/continuation@1.1.0
 
-# Declared here so the continuation below is type-checked against it: a
-# string, not a boolean, so a missing answer cannot be read as anything.
-parameters:
-  run-kernel-build:
-    type: string
-    default: "1"
-
 jobs:
   # Both jobs run in the project's default machine class. `small` is not
   # available for the machine executor on this plan - CircleCI rejects

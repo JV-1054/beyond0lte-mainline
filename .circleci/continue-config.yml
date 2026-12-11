@@ -1,5 +1,14 @@
 version: 2.1
 
+# A pipeline parameter can only be *set* by a continuation if this config
+# declares it - CircleCI rejects anything else with "Unexpected
+# argument(s): <name>" at config compilation time, before a job starts.
+# A dash, not an underscore: parameter names have to be [a-z0-9-].
+parameters:
+  run-kernel-build:
+    type: string
+    default: "1"
+
 # Continuation config: the actual work, continued from config.yml.
 #
 # Build the S10e (beyond0lte) mainline kernel, test the initramfs, and
