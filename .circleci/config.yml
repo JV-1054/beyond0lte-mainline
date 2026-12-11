@@ -12,7 +12,7 @@ version: 2.1
 #   plan-build   asks scripts/needs-kernel-build.sh whether THIS commit
 #                touched anything the kernel or the boot image is made of
 #   continue     reads the answer back, then continues the pipeline with
-#                .circleci/continue-config.yml and run_kernel_build set
+#                .circleci/continue-config.yml and run-kernel-build set
 #
 # The classifier fails open - no usable base commit, a failed diff, an
 # unknown path all mean "build" - because losing a build is cheap next
@@ -26,6 +26,13 @@ setup: true
 
 orbs:
   continuation: circleci/continuation@1.1.0
+
+# Declared here so the continuation below is type-checked against it: a
+# string, not a boolean, so a missing answer cannot be read as anything.
+parameters:
+  run-kernel-build:
+    type: string
+    default: "1"
 
 jobs:
   # Both jobs run in the project's default machine class. `small` is not
@@ -80,7 +87,7 @@ jobs:
             else
               echo "no GITHUB_TOKEN: assuming the kernel changed and building"
             fi
-            printf '{"run_kernel_build":"%s"}' "$answer" > /tmp/params.json
+            printf '{"run-kernel-build":"%s"}' "$answer" > /tmp/params.json
             cat /tmp/params.json; printf '\n'
       - continuation/continue:
           configuration_path: .circleci/continue-config.yml

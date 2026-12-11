@@ -9,7 +9,11 @@ version: 2.1
 # Every push runs the two fast gates. The 24-minute kernel build runs
 # only when the commit can change the kernel or the boot image; that
 # decision is made before this file runs, by scripts/needs-kernel-build.sh
-# in config.yml, and arrives here as pipeline.parameters.run_kernel_build.
+# in config.yml, and arrives here as pipeline.parameters.run-kernel-build.
+# Underscores are not legal in a pipeline parameter name: CircleCI
+# rejects the continuation with "Unexpected argument(s): run_kernel_build"
+# before a single job starts, which reads like a config error rather than
+# a naming one.
 # Prose and card renders do not get a 4-vCPU box for half an hour.
 jobs:
   # Fast gate: config merge, assertions, and DTB compile.
@@ -441,7 +445,7 @@ workflows:
     # continuation orb: "1" builds the kernel and boot image, "0" runs
     # only the fast gates. Values are strings so that a missing or
     # malformed answer cannot be read as anything but "build".
-    when: << pipeline.parameters.run_kernel_build >> == "1"
+    when: << pipeline.parameters.run-kernel-build >> == "1"
     jobs:
       - validate
       - test-initramfs-qemu
