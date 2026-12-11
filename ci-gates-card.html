@@ -158,6 +158,15 @@
       <div class="kv"><span class="name">Emits</span><span class="desc">Image · .dtb · boot.img · redline-flash.tar · kernel.config · modules.tar.xz · SHA256SUMS</span></div>
     </div>
 
+    <div class="sect">
+      <div class="hd"><span class="k">Gate 4 — the handset</span><span class="tag">NOT IN CI</span></div>
+      <div class="kv"><span class="name">Flash</span><span class="desc"><code>odin-auto.ps1</code> drives the real Odin window; verdict read from Odin's log</span></div>
+      <div class="kv"><span class="name">Watch</span><span class="desc">serial / screen console for <b>ICDBG3</b>, <b>WDLOG</b>, <b>ALIVE n</b></span></div>
+      <div class="kv"><span class="name">Collect</span><span class="desc"><b>REDLINE-LOG-V1</b> in the <code>dqmdbg</code> scratch partition, read back over adb</span></div>
+      <div class="kv"><span class="name">Rollback</span><span class="desc"><code>adb pull</code>/<code>push</code> of the <b>boot</b> partition; no Odin needed once a rooted ROM is up</span></div>
+      <div class="kv"><span class="name">Not claimed</span><span class="desc">that a ROM boots — no <code>system</code> filesystem exists on the handset yet</span></div>
+    </div>
+
     <div class="warn">⚠ <b>xlarge (8 vCPU) is not in this project's plan</b> — CircleCI rejects the job with <code>resource-class-not-in-plan</code> before it starts. Large is the ceiling: 4 vCPU, 15 GB. A push to <b>main</b> also cancels a running probe-branch pipeline, so the two builds have to be sequenced, not run in parallel.</div>
 
     <div class="foot">

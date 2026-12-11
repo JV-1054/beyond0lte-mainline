@@ -88,7 +88,7 @@
       <div class="hd"><span class="k">Kernel &amp; Boot</span><span class="tag">CI-ASSERTED</span></div>
       <div class="kv"><span class="name">Tree pins</span><span class="desc">Linux 7.2 <b>7b698275</b> · Kaze <b>6b9209f5</b> · uniLoader <b>b562da46</b></span></div>
       <div class="kv"><span class="name">Tuning</span><span class="desc">HZ_300 · Kyber I/O scheduler · schedutil default governor · hung-task timeout 60s</span></div>
-      <div class="kv"><span class="name">Test initramfs</span><span class="desc"><b>2,117,719 B</b> · busybox-static arm64 · modules · BCM4775 hub FW · pstore + microSD log capture</span></div>
+      <div class="kv"><span class="name">Test initramfs</span><span class="desc"><b>~2.1 MB</b> · busybox-static arm64 · modules · BCM4775 hub FW · pstore + microSD log capture · size varies with the applet links</span></div>
       <div class="kv"><span class="name">Modules</span><span class="desc">.ko.zst · kernel decompresses on load (MODULE_DECOMPRESS)</span></div>
       <div class="kv"><span class="name">boot.img</span><span class="desc">uniLoader payload · in-tree header writer · <b>byte-identical</b> reconstruction of donor · <b>flashed, PASS</b> — kernel boots and survives</span></div>
       <div class="kv"><span class="name">Header</span><span class="desc">v1 · page 2048 · header 1648 B · hv1 · osv <b>0x200001ab</b> · cmdline androidboot.super_partition=system</span></div>
@@ -100,13 +100,15 @@
     </div>
 
     <div class="sect">
-      <div class="hd"><span class="k">Hand-off</span><span class="tag">PROVEN ON DEVICE</span></div>
+      <div class="hd"><span class="k">Hand-off</span><span class="tag">MECHANISM PROVEN</span></div>
       <div class="kv"><span class="name">Mechanism</span><span class="desc">reboot notifier → <b>syscon-reboot-mode</b> writes the bootloader's magic into the always-on PMU at <b>0x080c</b> → soft reset</span></div>
       <div class="kv"><span class="name">Magic</span><span class="desc">mode-download = <b>0x12345671</b> · reboot(MAGIC1 <b>0xfee1dead</b>, MAGIC2 <b>672274793</b>, CMD_RESTART2, "download")</span></div>
       <div class="kv"><span class="name">Helper</span><span class="desc">scripts/reboot-cmd.c · freestanding aarch64 · busybox reboot cannot pass a command string</span></div>
       <div class="kv"><span class="name">Signal</span><span class="desc">the phone reappears as <b>COM5 SAMSUNG Mobile USB Modem</b> — the download port, with nobody holding a key</span></div>
       <div class="kv"><span class="name">The bug</span><span class="desc">MAGIC2 was <b>0xfee1dead</b> (that is MAGIC1) → the kernel refused with <b>-EINVAL</b> and the hand-off could never run</span></div>
-      <div class="kv"><span class="name">Proven</span><span class="desc">test image boots → console ~2.5 min → <b>download mode on its own</b> · confirmed on the handset</span></div>
+      <div class="kv"><span class="name">Scratch partition</span><span class="desc">looked for at <b>mmcblk*p22</b>; this UFS host enumerates as <b>sda22</b>, so the log was never written and <b>RD01</b> never consumed</span></div>
+      <div class="kv"><span class="name">Fixed</span><span class="desc">resolved via <code>by-name/dqmdbg</code>, <code>sd*</code> fallback · flag read and cleared at <b>init start</b>, so an aborted boot cannot arm the next one</span></div>
+      <div class="kv"><span class="name">Proven</span><span class="desc">the donor image's hand-off; <b>not</b> that our init consumed the flag — detection is fixed, not re-flashed</span></div>
     </div>
 
     <div class="sect">

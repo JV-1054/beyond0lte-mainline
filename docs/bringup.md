@@ -402,6 +402,51 @@ and the partition images are listed in
 [`device-data/README.md`](../device-data/README.md); package it with the
 same script and flash it like any other AP archive.
 
+With a rooted Android running, the partition can be restored without any
+of that: pull `boot` once while the phone is healthy, push it back from
+`adb` if a test boot leaves the phone somewhere awkward, then `adb
+reboot`. That is the shortest loop for kernel work, and it needs
+`adb root` — in recovery `adbd` is already root, in Android it is not.
+
+## 8. Booting a real ROM on this kernel
+
+Everything up to here proves the kernel runs. Booting *into* a ROM is a
+different question, and the answer depends on what is on storage, not on
+the kernel. Read off a live handset (LineageOS 23, Android 16):
+
+| Partition | `by-name` target | Content |
+| --- | --- | --- |
+| `sda25` | `system` | **no filesystem** — first 64 KiB are zeros |
+| `sda26` | `vendor` | `ext4`, `LABEL="vendor"` |
+| `sda27` | `product` | `ext4`, `LABEL="product"` |
+| `sda29` | `omr` | `ext4`, mounted at `/metadata` |
+| — | `super` | **does not exist**; `lpdump` fails, so no dynamic partitions |
+
+That booting ROM's root is `/dev/block/dm-0`, an ext4 filesystem with no
+partition behind it, and `/system` is just a directory on it. `sda25`
+has no filesystem at all, so there is nothing mounted at `/system` from
+storage. Before this kernel can boot a ROM, a ROM has to be on those
+partitions.
+
+The kernel side is ready for one:
+
+| Needed to mount an Android root | Config |
+| --- | --- |
+| UFS host controller and PHY | `SCSI_UFSHCD`, `SCSI_UFS_EXYNOS`, `PHY_SAMSUNG_UFS` |
+| ext4, f2fs, erofs | `EXT4_FS`, `F2FS_FS`, `EROFS_FS`, `F2FS_FS_COMPRESSION` |
+| dm-linear for super, dm-verity | `BLK_DEV_DM`, `DM_VERITY` |
+| fscrypt, inlinecrypt | `FS_ENCRYPTION`, `CRYPTO_XTS` |
+
+What is missing is userspace. The test initramfs mounts `/proc`, `/sys`,
+the gadget and a shell, then loops `ALIVE` forever: it never hands over
+to a ROM. Two more things stand in the way of a daily-driver boot:
+
+- **`/data` is file-based encrypted** (`ro.crypto.type=file`). The keys
+  are unwrapped by Android's `init` from `/metadata`, so a BusyBox init
+  cannot mount it, and nothing short of the real `init` gets user data.
+- **`/system` may be erofs or ext4.** `vendor/etc/fstab*` lists both for
+  every dynamic partition, so a stage-1 mount has to try both.
+
 ## Traps, from the first attempt
 
 The previous kernel series failed on the phone several times. Each cause is
@@ -428,6 +473,15 @@ already handled in this tree, and each is worth remembering:
   gone by the time the kernel reads it. The console, the log level, the
   panic timeout and the watchdog stop are all in the boot image's command
   line as well, and the checker asserts each of them.
+- **The UFS host enumerates as `sd*`, not `mmcblk*`.** Scans for a
+  partition by `mmcblk*pN` find nothing on this SoC. The scratch
+  partition is resolved through `/dev/block/by-name/dqmdbg` first for
+  that reason, with a `sd*` fallback for the old naming.
+- **A flag left armed turns every boot into a download-port boot.** The
+  `RD01` report flag in `dqmdbg` used to be cleared only on the hand-off
+  path, so a boot that died anywhere else left it set and the *next*
+  boot left the USB bus on its own. It is now read and cleared at the
+  top of the init, before anything can fail.
 
 The full record of those attempts is in
 [`docs/history/first-attempt.md`](history/first-attempt.md).

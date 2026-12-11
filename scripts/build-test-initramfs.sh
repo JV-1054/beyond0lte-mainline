@@ -195,6 +195,33 @@ say() {
   echo "$*" >> "$LOGFILE" 2>/dev/null
 }
 
+# Consume the host's "report back" flag before anything else can fail.
+# The flag used to be cleared only on the hand-off path, so a boot that
+# died anywhere else left it armed and the *next* boot went to the
+# download port on its own - which is exactly what happened twice on
+# the handset. Read it once, remember it, clear it.
+#
+# Resolve the scratch partition by name: on this SoC the UFS host
+# enumerates as sd*, so the old mmcblk*p22 scan found nothing and the
+# flag was never read at all. Scratching at the device tree's by-name
+# links also survives the numbering moving underneath us.
+SCRATCH=""
+REPORT=0
+for t in /dev/block/by-name/dqmdbg /dev/disk/by-partlabel/dqmdbg; do
+  [ -b "$t" ] && { SCRATCH="$t"; break; }
+done
+if [ -z "$SCRATCH" ]; then
+  say "FLAG: no dqmdbg partition - cannot report back"
+elif [ "$(dd if="$SCRATCH" bs=4 count=1 2>/dev/null | tr -d '\000')" = "RD01" ]; then
+  REPORT=1
+  printf 'RD00' | dd of="$SCRATCH" bs=4 count=1 conv=notrunc 2>/dev/null \
+    || say "FLAG: could not clear RD01"
+  sync
+  say "FLAG: host asked for a report ($SCRATCH), cleared"
+else
+  say "FLAG: none requested ($SCRATCH)"
+fi
+
 # V14 finding: S-Boot arms the multistage cluster watchdog (cl2, 0x10060000)
 # and the mainline driver's tmr_atboot=0 stop does not disarm it, so the
 # phone reboots ~30 s in. Pet every watchdog device immediately - devtmpfs
@@ -609,21 +636,28 @@ sync
 # back. The first four bytes of that partition are a flag: if the host
 # writes "RD01" there before flashing this image, the phone writes its
 # log and then hands itself back to the download port, and the whole
-# round trip needs nobody's hands at all.
+# round trip needs nobody's hands at all. The flag itself is read and
+# cleared at the top of this script, not here - see "$REPORT".
 say "--- leaving the log for the host ---"
 dmesg >> "$LOGFILE" 2>/dev/null
-TARGET=""
-for d in /dev/mmcblk*; do
-  [ -b "$d" ] || continue
-  for p in "$d"p*; do
-    [ -b "$p" ] || continue
-    n=${p##*p}
-    sz=$(cat "/sys/class/block/$(basename "$p")/size" 2>/dev/null)
-    if [ "$n" = "22" ] && [ "$sz" = "32768" ]; then
-      TARGET="$p"
-    fi
+# The scratch partition is dqmdbg, GPT entry 22. Ask the GPT link first:
+# on this SoC the UFS host enumerates as sd*, not mmcblk*, and a scan of
+# /dev/mmcblk* alone finds nothing at all - the log was never written on
+# the handset for exactly that reason.
+TARGET="$SCRATCH"
+if [ -z "$TARGET" ]; then
+  for d in /dev/mmcblk* /dev/sd?; do
+    [ -b "$d" ] || continue
+    for p in "$d"p* "$d"[0-9]*; do
+      [ -b "$p" ] || continue
+      n=${p##*[!0-9]}
+      sz=$(cat "/sys/class/block/$(basename "$p")/size" 2>/dev/null)
+      if [ "$n" = "22" ] && [ "$sz" = "32768" ]; then
+        TARGET="$p"
+      fi
+    done
   done
-done
+fi
 RETURN=""
 if [ -n "$TARGET" ]; then
   {
@@ -635,14 +669,13 @@ if [ -n "$TARGET" ]; then
   # Offset 64 KiB: the flag lives at the start of the partition.
   dd if=/tmp/redline-out.txt of="$TARGET" bs=4096 seek=16 conv=notrunc 2>/dev/null
   say "LOGDUMP: wrote $(wc -c < /tmp/redline-out.txt) bytes to $TARGET"
-  FLAG=$(dd if="$TARGET" bs=4 count=1 2>/dev/null | tr -d '\000')
-  if [ "$FLAG" = "RD01" ]; then
-    say "LOGDUMP: flag RD01 found - handing back to the download port"
-    dd if=/dev/zero of="$TARGET" bs=4 count=1 2>/dev/null
+  # The flag was read and cleared at the top of this script; report it.
+  if [ "$REPORT" = 1 ]; then
+    say "LOGDUMP: the host asked for a report - handing back to the download port"
     RETURN=download
   fi
 else
-  say "LOGDUMP: no scratch partition found (wanted mmcblk*p22 of 32768 sectors)"
+  say "LOGDUMP: no scratch partition found (no dqmdbg, no mmcblk*/sd* p22 of 32768 sectors)"
 fi
 
 # Hand-off to the host, on request only.

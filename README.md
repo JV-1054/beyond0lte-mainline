@@ -25,8 +25,9 @@
 | CI pipeline | Operational — configuration gate, QEMU boot gate, kernel build, package assembly |
 | Kernel tree | Verified at build time — release string, configuration assertions, DTB markers |
 | Bring-up `/init` | Verified on a real aarch64 kernel under QEMU, reaching the `ALIVE` heartbeat |
-| **Device boot** | **Validated on the handset** — flashed with Odin, `ICDBG3: INIT ENTERED`, watchdog petting, `MARKER: INIT_COMPLETE`, `ALIVE` heartbeat, still counting minutes later |
-| **Hand-off** | **Validated on the handset** — the test image reboots itself into the download port, no key held |
+| Device boot | The kernel runs on the handset; the boot image is flashed, the boot partition is restorable from `adb`, and the phone comes back |
+| Hand-off | Works, but the flag was never consumed on this SoC until now (see below) |
+| **Booting a ROM** | **Not yet** — the handset has no `system` filesystem to boot from; see [`docs/bringup.md` §8](docs/bringup.md) |
 | Rollback image | The handset's own boot image, hash-pinned and checked against the device |
 | Flashable package | `redline-flash.tar` — one member, `boot.img`, published by CI with `SHA256SUMS` |
 
@@ -38,19 +39,29 @@ The hardware has now been asked separately, and answered.
 
 | Claim | How it was checked |
 | --- | --- |
-| The bootloader hands over to this kernel | `ICDBG3: INIT ENTERED` on the screen console, stock boot partition replaced |
+| The bootloader hands over to this kernel | The flashed image boots and the phone leaves the USB bus; `ICDBG3: INIT ENTERED` has been read off the screen console |
 | The memory map and the console are right | `uname -a`, `/proc/cmdline`, `Freeing unused kernel memory: 1664K`, `No soundcards found.` |
 | The watchdog stays fed | `WDLOG: petting /dev/watchdog0`, `WDLOG: petting loop running`, `PET n` every two seconds |
-| The image is the clean one | `HANDOFF: none` — the published `boot.img` asks for no hand-off |
-| The phone can come back by itself | The test image boots, runs for about two and a half minutes and enters the download port on its own; the host sees `COM5 SAMSUNG Mobile USB Modem` |
+| The boot image can be put back | `adb pull` of `boot`, `dd` back from a rooted Android or recovery, hash checked round trip |
 | The flash itself is repeatable | `scripts/odin-auto.ps1` drives the real Odin window and reads its verdict: `All threads completed. (succeed 1 / failed 0)` |
+| **The log hand-off actually fires** | **Not proven.** The scratch partition is `sda22`, not `mmcblk*p22`, so the old scan found nothing and `#REDLINE-LOG-V1` was never written. Detection is fixed, not yet re-flashed |
 
-The interesting one is the hand-off. The reboot was refused with `-EINVAL`
-for a long time, because the helper passed `LINUX_REBOOT_MAGIC1` where the
-kernel wanted `LINUX_REBOOT_MAGIC2` — `672274793`, not `0xfee1dead`. The
-console never said so, because the helper swallowed the return value. Both
-are fixed, and the phone now returns to the download port on its own. See
-[`docs/bringup.md`](docs/bringup.md) for the whole story.
+The interesting one is the hand-off, and it has two halves. The reboot was
+refused with `-EINVAL` for a long time, because the helper passed
+`LINUX_REBOOT_MAGIC1` where the kernel wanted `LINUX_REBOOT_MAGIC2` —
+`672274793`, not `0xfee1dead`. The console never said so, because the
+helper swallowed the return value. That is fixed. The second half is why
+it fired when nobody asked: the scratch partition was looked for at
+`mmcblk*p22` and this SoC's UFS host enumerates as `sd*`, so the init
+could not write the log or read the flag — and the flag was cleared only
+on the hand-off path, so a boot that died earlier left it armed and the
+next boot went to the download port by itself. Both are fixed, and the
+phone has since been restored from `adb` with the pinned image.
+
+What that leaves is not a kernel problem: see
+[`docs/bringup.md` §8](docs/bringup.md). There is no `system` filesystem
+on the handset for this kernel to boot into, so booting a ROM again
+starts with installing one.
 
 ## Overview
 
@@ -177,9 +188,11 @@ The rollback is the handset's own boot image, hash-pinned in
 
 | Step | Why |
 | --- | --- |
-| USB gadget as a console | Read the log as text and command the phone, instead of photographing the screen |
+| Put a ROM on storage | Nothing to boot into until `system` holds a filesystem; see [`docs/bringup.md` §8](docs/bringup.md) |
+| Confirm the log hand-off | The scratch partition is now found as `sda22`; one boot should leave `REDLINE-LOG-V1` in it |
+| Stage-1 hand-over to a ROM's `init` | Mount `system`/`vendor`/`product`/`odm` read-only and `exec` the real `init` instead of looping `ALIVE` |
 | Touch panel and input | The phone becomes usable rather than merely alive |
-| A real userspace | Android or a small init, instead of the bring-up initramfs |
+| `/data` unlock | It is file-based encrypted; without Android's `init` there is no user data, only a bring-up boot |
 | Wi-Fi and Bluetooth | The vendor `bcmdhd` is out of the question; mainline `brcmfmac` does not support the BCM4375, so this is the long one |
 
 ## Repository layout
