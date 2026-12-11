@@ -193,6 +193,80 @@ Three fixes, in the order they belong:
    is re-asserted in the background, because the port changes its mind
    when the cable moves.
 
+#### What the screen said about it
+
+The phone runs a console on the panel, so the log can be photographed.
+The photograph that settled the question was of the *bottom* of the
+console, and it said:
+
+```
+usb 1-1: new high-speed USB device number 4 using xhci_hcd
+usb 1-1: USB disconnect
+usb 1-1: new high-speed USB device number 5 using xhci_hcd
+usbcore: redline: couldn't find an available UDC or it's busy
+configfs-gadget.redline: probe with driver configfs-gadget.redline failed with error -22
+```
+
+Two things are in there. `xhci_hcd` is the **host** half of the DWC3:
+the phone was a host, enumerating the machine it was plugged into, and
+doing it over and over - the disconnect and the next device number are
+the same cable, tried again. And `-22` is `EINVAL` from
+`usb_gadget_probe`, which is what says "there is no UDC to bind to".
+
+A controller in host mode registers no UDC at all, so the gadget had
+nothing to bind to, and that was the whole story of the missing phone
+on the host.
+
+#### Why the controller was a host
+
+Three separate things had to be true for the phone to be a device, and
+none of them were.
+
+**The Type-C driver never probed.** The driver looks for the role
+switch from the connector node, with
+`fwnode_usb_role_switch_get()`. That function looks in two places: the
+connector's *parent*, and a `usb-role-switch` phandle in the connector
+itself. The connector was a child of the Type-C chip on the I2C bus,
+and it had no phandle, so the lookup found nothing and the probe
+failed with "role switch". A port with no driver is a port with no
+CC handling, no power role and no VBUS control, and the connector node
+now names the switch it belongs to:
+
+```dts
+connector {
+        compatible = "usb-c-connector";
+        usb-role-switch = <&usbdrd_dwc3>;
+```
+
+**A missing switch should not be fatal.** The chip manages the CC
+lines, the power role and the USB-C state machine perfectly well
+without a controller to switch, so refusing to probe over a missing
+switch leaves the port *unmanaged*, which is worse than a controller
+that cannot change its mind. The driver warns now and carries on.
+
+**The controller was an OTG controller.** With `dr_mode = "otg"` the
+DWC3's OTG block reads the ID status of a cable that is not there and
+hands the port to the host side. The result was a phone that sources
+VBUS into the machine it is plugged into, enumerates it, and repeats.
+It is a plain device now:
+
+```dts
+&usbdrd_dwc3 {
+        dr_mode = "peripheral";
+```
+
+The Type-C port still owns the CC lines and the 5 V, and the phone
+still draws its power from the host; the controller just stops having
+an opinion about it.
+
+#### Reading the answer off the screen
+
+The log is long and the screen keeps one page, so the initramfs prints
+its verdict last: the UDC and its state, the role switch and its role,
+the Type-C port's state, which drivers bound, and the last thirty
+lines of the kernel log that mention USB. One photograph of the bottom
+of the console then says whether the gadget bound.
+
 #### The handset has no storage in this kernel
 
 The log used to leave the phone by photograph. The next step was to have
