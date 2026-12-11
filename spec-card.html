@@ -61,7 +61,7 @@
           <svg width="40" height="40" viewBox="0 0 64 64" style="flex:none" aria-hidden="true"><polygon points="36,4 16,34 28,34 24,60 48,28 35,28" fill="#ff0000"/></svg>
           <div class="title">REDLINE <span class="accent">LINUX 7.2</span></div>
         </div>
-        <div class="pill">PRE-FIRST BOOT</div>
+        <div class="pill">V13 · BOOTED · SELF-HANDOFF</div>
       </div>
       <div class="sub">Samsung Galaxy S10e · SM-G970F · beyond0lte · Exynos 9820</div>
     </div>
@@ -70,7 +70,7 @@
       <div class="spec"><div class="k">Display</div><div class="v">5.8″ Dynamic AMOLED <small>FHD+ 1080 × 2280</small></div></div>
       <div class="spec"><div class="k">SoC</div><div class="v">Exynos 9820 <small>2×M4 2.73GHz · 2×A75 2.31GHz · 4×A55 1.9GHz · Mali-G76 MP12</small></div></div>
       <div class="spec"><div class="k">Memory</div><div class="v">6 GB LPDDR4x <small>UFS KLUDG4U1EA-B0C1</small></div></div>
-      <div class="spec"><div class="k">Kernel</div><div class="v">Linux 7.2-rc2 <small>standalone tree · CI-built · S10e device tree</small></div></div>
+      <div class="spec"><div class="k">Kernel</div><div class="v">Linux 7.2 <small>HZ_300 · Kyber · schedutil · pinned tree</small></div></div>
     </div>
 
     <div class="sect">
@@ -86,23 +86,51 @@
 
     <div class="sect">
       <div class="hd"><span class="k">Kernel &amp; Boot</span><span class="tag">CI-ASSERTED</span></div>
-      <div class="kv"><span class="name">Tree</span><span class="desc">Linux 7.2-rc2 + Exynos 9820 mainline Android base · release <b>7.2.0-rc2-beyond0lte-mainline-s10e</b></span></div>
-      <div class="kv"><span class="name">Tuning</span><span class="desc">inherited from the Exynos 9820 base config · fragment changes are listed in the repository</span></div>
-      <div class="kv"><span class="name">Test initramfs</span><span class="desc">busybox-static arm64 · modules · BCM4775 hub FW · pstore rings · watchdog petting</span></div>
+      <div class="kv"><span class="name">Tree pins</span><span class="desc">Linux 7.2 <b>7b698275</b> · Kaze <b>6b9209f5</b> · uniLoader <b>b562da46</b></span></div>
+      <div class="kv"><span class="name">Tuning</span><span class="desc">HZ_300 · Kyber I/O scheduler · schedutil default governor · hung-task timeout 60s</span></div>
+      <div class="kv"><span class="name">Test initramfs</span><span class="desc"><b>2,117,719 B</b> · busybox-static arm64 · modules · BCM4775 hub FW · pstore + microSD log capture</span></div>
       <div class="kv"><span class="name">Modules</span><span class="desc">.ko.zst · kernel decompresses on load (MODULE_DECOMPRESS)</span></div>
-      <div class="kv"><span class="name">boot.img</span><span class="desc">uniLoader payload + S10e header · verified host-side by the S-Boot/uniLoader simulator before it leaves CI</span></div>
+      <div class="kv"><span class="name">boot.img</span><span class="desc">uniLoader payload · in-tree header writer · <b>byte-identical</b> reconstruction of donor · <b>flashed, PASS</b> — kernel boots and survives</span></div>
       <div class="kv"><span class="name">Header</span><span class="desc">v1 · page 2048 · header 1648 B · hv1 · osv <b>0x200001ab</b> · cmdline androidboot.super_partition=system</span></div>
       <div class="kv"><span class="name">Load map</span><span class="desc">kernel <b>0x10008000</b> · ramdisk <b>0x11000000</b> · tags <b>0x10000100</b></span></div>
       <div class="kv"><span class="name">uniLoader map</span><span class="desc">TEXT <b>0x89000000</b> · ramdisk <b>0x84000000</b> · entry <b>0x90000000</b> · FB <b>0xca000000</b> · 1080×2280 simplefb</span></div>
       <div class="kv"><span class="name">Partitions</span><span class="desc">boot <b>55 MiB</b> · dtb/dtbo 8 MiB · vbmeta 64 KiB · recovery 64.5 MiB · misc 1 MiB · param 8 MiB · assembled limit 55,574,528 B</span></div>
+      <div class="kv"><span class="name">AVB</span><span class="desc">hash footer · stock salt <b>4cccd568…ae5</b> · algorithm NONE · padded to the full <b>57,671,680 B</b> partition</span></div>
+      <div class="kv"><span class="name">For Odin</span><span class="desc"><b>redline-flash.tar</b> — one member: boot.img · built by CI, flashed by <b>odin-auto.ps1</b></span></div>
     </div>
 
-    <div class="warn">⚠ Nothing from this tree has been flashed. The CI pipeline proves the sources, the device tree, the configuration and the packaging agree with each other; it proves nothing about the hardware. The previous kernel series reached the handset fifteen times and was rolled back every time — its failure modes are documented in docs/history/ and removed from this tree by construction.</div>
+    <div class="sect">
+      <div class="hd"><span class="k">Hand-off</span><span class="tag">PROVEN ON DEVICE</span></div>
+      <div class="kv"><span class="name">Mechanism</span><span class="desc">reboot notifier → <b>syscon-reboot-mode</b> writes the bootloader's magic into the always-on PMU at <b>0x080c</b> → soft reset</span></div>
+      <div class="kv"><span class="name">Magic</span><span class="desc">mode-download = <b>0x12345671</b> · reboot(MAGIC1 <b>0xfee1dead</b>, MAGIC2 <b>672274793</b>, CMD_RESTART2, "download")</span></div>
+      <div class="kv"><span class="name">Helper</span><span class="desc">scripts/reboot-cmd.c · freestanding aarch64 · busybox reboot cannot pass a command string</span></div>
+      <div class="kv"><span class="name">Signal</span><span class="desc">the phone reappears as <b>COM5 SAMSUNG Mobile USB Modem</b> — the download port, with nobody holding a key</span></div>
+      <div class="kv"><span class="name">The bug</span><span class="desc">MAGIC2 was <b>0xfee1dead</b> (that is MAGIC1) → the kernel refused with <b>-EINVAL</b> and the hand-off could never run</span></div>
+      <div class="kv"><span class="name">Proven</span><span class="desc">test image boots → console ~2.5 min → <b>download mode on its own</b> · confirmed on the handset</span></div>
+    </div>
+
+    <div class="sect">
+      <div class="hd"><span class="k">CI gates</span><span class="tag">3 JOBS · 1 PIPELINE</span></div>
+      <div class="kv"><span class="name">1 · validate</span><span class="desc">config merge + <b>DTS compile</b> · asserts FB 1080×2280 and 3-cell reg · <b>medium</b> · ~1.2 min</span></div>
+      <div class="kv"><span class="name">2 · test-initramfs-qemu</span><span class="desc">real aarch64 kernel under QEMU virt · <b>8 required markers</b> · <b>medium</b> · ~6 min</span></div>
+      <div class="kv"><span class="name">3 · build-beyond0lte</span><span class="desc">kernel + uniLoader + boot.img + AVB + Odin tar · <b>large</b> · ~24 min</span></div>
+      <div class="kv"><span class="name">Artifacts</span><span class="desc">Image · .dtb · boot.img · redline-flash.tar · kernel.config · modules.tar.xz · SHA256SUMS · verified locally before every flash</span></div>
+    </div>
+
+    <div class="sect">
+      <div class="hd"><span class="k">What comes next</span><span class="tag">IN ORDER OF VALUE</span></div>
+      <div class="kv"><span class="name">USB console</span><span class="desc">CDC-ACM gadget · <b>one port carries the kernel log as text</b>, the other a root shell — no more photographing the screen</span></div>
+      <div class="kv"><span class="name">Touch</span><span class="desc">panel + input · the phone becomes usable rather than merely alive</span></div>
+      <div class="kv"><span class="name">Userspace</span><span class="desc">Android or a small init, instead of the bring-up initramfs</span></div>
+      <div class="kv"><span class="name">Radio</span><span class="desc">the vendor <b>bcmdhd</b> is out; mainline brcmfmac does not speak BCM4375 — the long one</span></div>
+    </div>
+
+    <div class="warn" style="background:rgba(63,185,80,.10); border-color:rgba(63,185,80,.32); color:#8fdca0;">✓ <b>Booted on the handset.</b> Odin reported <b>succeed 1 / failed 0</b> on the flash; the console shows <b>ICDBG3: INIT ENTERED</b>, the watchdog petting loop and the ALIVE heartbeat, still counting 23 minutes later. The bring-up kernel runs. The panel driver and a userspace come later — this is the kernel alive on the device, nothing more.</div>
 
     <div class="foot">
-      <span class="stat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#3fb950" stroke-width="2.4" stroke-linecap="round"><path d="M4 12l5 5L20 6"/></svg>Boot image <b>verified</b> — PIC header · memory map · FDT cells · initramfs exec checks</span>
-      <span class="stat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#58a6ff" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 21h16"/></svg>Rollback image <b>hash-pinned</b> · verified against the handset</span>
-      <span class="stat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#d29922" stroke-width="2.2" stroke-linecap="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Device <b>on LineageOS 16</b> · untouched by this tree</span>
+      <span class="stat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#3fb950" stroke-width="2.4" stroke-linecap="round"><path d="M4 12l5 5L20 6"/></svg>Simulator <b>v2</b> — PIC header · memory map · FDT cells · initramfs exec checks</span>
+      <span class="stat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#58a6ff" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 21h16"/></svg>Stock <b>G970FXXUHHXJ6</b> verified · rollback hash-pinned on disk</span>
+      <span class="stat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#d29922" stroke-width="2.2" stroke-linecap="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Device <b>booting mainline 7.2</b> · Odin PASS</span>
     </div>
   </div>
 </body>

@@ -3,6 +3,18 @@
 The first attempt at this port, kept for the record. None of it is applied
 to the tree in this repository.
 
+## Where it ended up
+
+Every cause in the table below is gone from the current tree, and the
+kernel now boots on the handset: the bootloader hands over, the console
+comes up, the watchdogs are fed and the heartbeat counts. The same tree
+is what CI builds, what the artifacts publish and what gets flashed, so
+the failures recorded here are failures of the *first* tree, not of this
+one.
+
+What is still missing is everything above the kernel: a userspace, touch,
+the radio. See the README for where that stands.
+
 ## What happened
 
 An earlier kernel was built as a separate source tree with a patch series

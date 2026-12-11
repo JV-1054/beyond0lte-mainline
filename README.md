@@ -9,12 +9,14 @@
   One tree: kernel, device tree, configuration, boot image.
 </p>
 
-> [!WARNING]
-> **Bring-up kernel. It has never run on the handset.**
-> Every claim below was checked at build time or on a real aarch64 kernel
-> under QEMU. Nothing was verified on the device, because nothing was
-> flashed. Read [Status](#status) first, and keep the known-good boot
-> image within reach for the rollback.
+> [!IMPORTANT]
+> **Bring-up kernel. It boots, and it stays up, on the handset — but it is
+> not a phone yet.** There is no userspace: the device runs a BusyBox
+> initramfs that pets the watchdogs and counts. No Android, no touch, no
+> radio. What is proven is the kernel itself: the bootloader hands over,
+> the console comes up, the memory map is right, the watchdog is fed.
+> Read [Status](#status) first, and keep the known-good boot image within
+> reach for the rollback.
 
 ## Status
 
@@ -23,12 +25,32 @@
 | CI pipeline | Operational — configuration gate, QEMU boot gate, kernel build, package assembly |
 | Kernel tree | Verified at build time — release string, configuration assertions, DTB markers |
 | Bring-up `/init` | Verified on a real aarch64 kernel under QEMU, reaching the `ALIVE` heartbeat |
-| Device boot | **Not validated** — no flash has been performed |
+| **Device boot** | **Validated on the handset** — flashed with Odin, `ICDBG3: INIT ENTERED`, watchdog petting, `MARKER: INIT_COMPLETE`, `ALIVE` heartbeat, still counting minutes later |
+| **Hand-off** | **Validated on the handset** — the test image reboots itself into the download port, no key held |
 | Rollback image | The handset's own boot image, hash-pinned and checked against the device |
-| Flashable package | None yet — CI publishes raw build outputs for bring-up testing |
+| Flashable package | `redline-flash.tar` — one member, `boot.img`, published by CI with `SHA256SUMS` |
 
 A green pipeline proves the sources, the device tree, the configuration and
 the packaging agree with each other. It says nothing about the hardware.
+The hardware has now been asked separately, and answered.
+
+## Proven on the handset
+
+| Claim | How it was checked |
+| --- | --- |
+| The bootloader hands over to this kernel | `ICDBG3: INIT ENTERED` on the screen console, stock boot partition replaced |
+| The memory map and the console are right | `uname -a`, `/proc/cmdline`, `Freeing unused kernel memory: 1664K`, `No soundcards found.` |
+| The watchdog stays fed | `WDLOG: petting /dev/watchdog0`, `WDLOG: petting loop running`, `PET n` every two seconds |
+| The image is the clean one | `HANDOFF: none` — the published `boot.img` asks for no hand-off |
+| The phone can come back by itself | The test image boots, runs for about two and a half minutes and enters the download port on its own; the host sees `COM5 SAMSUNG Mobile USB Modem` |
+| The flash itself is repeatable | `scripts/odin-auto.ps1` drives the real Odin window and reads its verdict: `All threads completed. (succeed 1 / failed 0)` |
+
+The interesting one is the hand-off. The reboot was refused with `-EINVAL`
+for a long time, because the helper passed `LINUX_REBOOT_MAGIC1` where the
+kernel wanted `LINUX_REBOOT_MAGIC2` — `672274793`, not `0xfee1dead`. The
+console never said so, because the helper swallowed the return value. Both
+are fixed, and the phone now returns to the download port on its own. See
+[`docs/bringup.md`](docs/bringup.md) for the whole story.
 
 ## Overview
 
@@ -72,6 +94,8 @@ first attempt's failure modes are in
 | Carveouts | EL2 early memory `0x97e000000`, camera ION heaps `0x98200000` / `0x99000000`, firmware rdx bootdev `0x880000000+0xad00000` |
 | Ramoops | `0xeb308000`, three 16 KiB rings, compression off — a panic survives to the next boot |
 | Watchdog | S-Boot arms the cluster watchdog; `s3c2410_wdt.tmr_atboot=0` lets the mainline driver stop it, and the test initramfs pets it afterwards |
+| USB-C | max77705 USB-C/PD part: PMIC at `0x66`, charger at `0x69` with the OTG VBUS regulator, Type-C function at `0x25`; the DWC3 controller is at `0x10c00000` with the combo PHY at `0x10b00000` |
+| Boot modes | The device tree carries the bootloader's reboot-mode node at `0x080c` of the PMU system controller: `mode-download`, `mode-charging`, `mode-recovery`, `mode-bootloader` |
 
 ## Components
 
@@ -82,6 +106,7 @@ first attempt's failure modes are in
 | Crash capture | `CONFIG_PSTORE_RAM=y`, `CONFIG_PSTORE_CONSOLE=y`, `CONFIG_PSTORE_PMSG=y` | Compression off, so the rings stay readable on the device |
 | Storage | `CONFIG_MMC_DW_EXYNOS=y` | Driver present; the S10e device tree has no microSD host node, so no card is enumerated |
 | Console | `console=tty0`, `loglevel=7` | Every `/init` line lands in a capture buffer |
+| USB device | `CONFIG_USB_DWC3_EXYNOS=y`, `CONFIG_USB_CONFIGFS=y`, `CONFIG_USB_CONFIGFS_ACM=y` | The test initramfs binds a CDC-ACM gadget: one port carries the kernel log as text, the other a root shell |
 | Wi-Fi / Bluetooth | Disabled in the boot fragment | No firmware ships in the test build; re-enabled once firmware is packaged |
 | Display | DECON handover, framebuffer sized for the S10e panel | Left off for the first bring-up boot — picture comes after the kernel runs |
 | Bootloader payload | uniLoader `b562da46f625979f91ef2cd30242d90721d0d185` | `beyond0lte` board support patched in; assembled by `scripts/package-boot-img.py` |
@@ -102,6 +127,10 @@ Every push runs three gates, in this order:
    `scripts/verify-boot-img.pl` and cross-check every embedded blob against
    the artifact it came from — before Odin ever sees it.
 
+The build job publishes its outputs: `Image`, the DTB, the initramfs,
+`boot.img`, `redline-flash.tar`, `SHA256SUMS`, the resolved configuration
+and the modules. What CI produces is exactly what gets flashed.
+
 The gates exist because silent failures cost hours: a `grep` without a file
 argument reads stdin and hangs a job with an empty log, one stray brace in a
 device tree surfaces as a `dtc` error twenty minutes in, and `/dev/kmsg`
@@ -117,10 +146,41 @@ unchanged.
 | --- | --- |
 | `Image` | Kernel image (`7.2.0-rc2-beyond0lte-mainline-s10e`) |
 | `exynos9820-beyond0lte.dtb` | Device tree blob |
-| `beyond0lte-test-initramfs.cpio.gz` | Minimal BusyBox initramfs: modules plus sensor-hub firmware |
-| `boot.img` | uniLoader payload assembly — **test only, never validated on device** |
+| `beyond0lte-test-initramfs.cpio.gz` | Minimal BusyBox initramfs: modules, sensor-hub firmware, the hand-off helper and the USB gadget |
+| `boot.img` | uniLoader payload assembly — **flashed and booted on the handset** |
+| `redline-flash.tar` | The flash archive: one member, `boot.img`, for Odin |
+| `SHA256SUMS` | Checksums for every artifact; checked locally before every flash |
 | `kernel.config` | Resolved kernel configuration |
 | `modules.tar.xz` | Loadable kernel modules |
+
+## Flashing
+
+The whole procedure is in [`docs/bringup.md`](docs/bringup.md). In short:
+
+```sh
+sha256sum -c SHA256SUMS          # the artifact is what it claims to be
+scripts/verify-avb.pl  boot.img  # the AVB footer matches the stock salt
+scripts/verify-boot-img.pl boot.img
+powershell -File scripts/odin-auto.ps1 -ApFile redline-flash.tar   # drives Odin
+```
+
+`scripts/odin-auto.ps1` drives the real Odin window — it clicks the AP
+button, loads the archive, presses Start and reads the verdict out of
+Odin's own log (`All threads completed. (succeed 1 / failed 0)`). It is
+the repository's own tooling because the flash is the one step where
+being wrong is expensive.
+
+The rollback is the handset's own boot image, hash-pinned in
+`device-data/boot-partition-sha.txt`.
+
+## What comes next
+
+| Step | Why |
+| --- | --- |
+| USB gadget as a console | Read the log as text and command the phone, instead of photographing the screen |
+| Touch panel and input | The phone becomes usable rather than merely alive |
+| A real userspace | Android or a small init, instead of the bring-up initramfs |
+| Wi-Fi and Bluetooth | The vendor `bcmdhd` is out of the question; mainline `brcmfmac` does not support the BCM4375, so this is the long one |
 
 ## Repository layout
 
@@ -130,13 +190,17 @@ unchanged.
 | `arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts` | Device tree |
 | `arch/arm64/configs/beyond0lte-android.fragment` | Configuration fragment |
 | `scripts/build-test-initramfs.sh` | Test initramfs builder (bring-up `/init`) |
+| `scripts/reboot-cmd.c` | Freestanding aarch64 helper that asks the bootloader for the download port |
 | `scripts/package-boot-img.py` | `boot.img` assembler (uniLoader payload plus S10e header) |
 | `scripts/package-odin.pl` | Odin flash-archive writer |
+| `scripts/package-avb.pl` | AVB hash footer writer |
+| `scripts/verify-avb.pl` | Checks the AVB footer against the stock salt |
 | `scripts/verify-boot-img.pl` | Host-side S-Boot/uniLoader image simulator |
+| `scripts/odin-auto.ps1` | Drives the real Odin window and reads its verdict |
 | `scripts/check-s10e-config.sh` | Configuration gate, shared by both CI jobs |
 | `scripts/check-dts-structure.pl` | Device tree structure checker |
 | `device-data/` | The device harvest: command line, memory map, kernel log, device tree, probes |
-| `docs/bringup.md` | Flash procedure, expected boot markers, evidence readback, rollback |
+| `docs/bringup.md` | Flash procedure, expected boot markers, evidence readback, the hand-off, rollback |
 | `docs/history/` | The first attempt: what failed, why, and the patches that went with it |
 | `spec-card.html` | One-page device and project summary |
 | `assets/icon.svg` | Project icon |
@@ -163,4 +227,5 @@ the patch headers and the pinned upstreams.
 Samsung Galaxy S10e, SM-G970F, beyond0lte, Exynos 9820, mainline Linux,
 Redline 7.2,
 7.2-rc2, device tree, boot.img, uniLoader, Odin, KernelSU, pstore, ramoops,
-simple-framebuffer, DECON, sensor hub, BCM4775, bring-up.
+simple-framebuffer, DECON, sensor hub, BCM4775, USB gadget, CDC-ACM,
+DWC3, max77705, USB-C, reboot-mode, bring-up.
