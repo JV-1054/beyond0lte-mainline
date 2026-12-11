@@ -177,38 +177,77 @@ echo "MARKER: INIT_START" > "$OUT" 2>/dev/null
 echo "--- USB gadget ---"
 GADGET=/sys/kernel/config/usb_gadget/redline
 UDC_NAME=""
+
+# The controller does not decide on its own whether it is a host or a
+# device: the Type-C port does, through the role switch. A port that
+# sources VBUS is a host until a role swap says otherwise, and the
+# firmware runs that swap on its own schedule.
+#
+# That matters more than it sounds. A controller in host mode registers
+# no UDC at all, so a gadget waiting for one has nothing to bind to, and
+# the phone never appears on the host - not because the gadget is
+# wrong, but because the port decided the phone was the one in charge.
+# Ask for a device before waiting, and ask again while waiting.
+force_device_role() {
+  for r in /sys/class/usb_role_switch/*; do
+    [ -e "$r" ] || continue
+    was=$(cat "$r/role" 2>/dev/null)
+    [ "$was" = "device" ] && continue
+    if echo device > "$r/role" 2>/dev/null; then
+      say "  role_switch $(basename "$r"): was $was, now device"
+    fi
+  done
+}
+force_device_role
+
 # The controller registers its UDC from an initcall, but a deferred probe
 # (the PHY can be late) means the node may not be there yet.
 i=0
-while [ $i -lt 15 ]; do
+while [ $i -lt 30 ]; do
   for u in /sys/class/udc/*; do
     if [ -e "$u" ]; then UDC_NAME=$(basename "$u"); break; fi
   done
   [ -n "$UDC_NAME" ] && break
+  force_device_role
   sleep 1
   i=$((i+1))
 done
 say "USBGADGET: udc=${UDC_NAME:-none}"
-if [ -n "$UDC_NAME" ] && { mkdir -p /sys/kernel/config 2>/dev/null; mount -t configfs none /sys/kernel/config 2>/dev/null; }; then
-  if mkdir -p "$GADGET" 2>/dev/null; then
-    echo 0x04e8 > "$GADGET/idVendor" 2>/dev/null
-    echo 0x6860 > "$GADGET/idProduct" 2>/dev/null
-    mkdir -p "$GADGET/strings/0x409" 2>/dev/null
-    echo "Redline 7.2" > "$GADGET/strings/0x409/serialnumber" 2>/dev/null
-    echo "Redline 7.2 mainline" > "$GADGET/strings/0x409/product" 2>/dev/null
-    mkdir -p "$GADGET/functions/acm.usb0" "$GADGET/functions/acm.usb1" 2>/dev/null
-    mkdir -p "$GADGET/configs/c.1/strings/0x409" 2>/dev/null
-    echo "Redline console" > "$GADGET/configs/c.1/strings/0x409/configuration" 2>/dev/null
-    ln -s functions/acm.usb0 "$GADGET/configs/c.1/acm.usb0" 2>/dev/null
-    ln -s functions/acm.usb1 "$GADGET/configs/c.1/acm.usb1" 2>/dev/null
-    if echo "$UDC_NAME" > "$GADGET/UDC" 2>/dev/null; then
-      say "USBGADGET: bound to $UDC_NAME"
-    else
-      say "USBGADGET: bind to $UDC_NAME refused"
-    fi
-  else
-    say "USBGADGET: configfs gadget directory refused"
+
+# Creating the gadget is a function because it may have to happen twice:
+# once now, and once later if the controller only registers its UDC
+# after the port has been talked into being a device.
+GADGET_MADE=no
+make_gadget() {
+  [ "$GADGET_MADE" = yes ] && return 0
+  [ -n "$UDC_NAME" ] || return 1
+  if mkdir -p /sys/kernel/config 2>/dev/null; then
+    mount -t configfs none /sys/kernel/config 2>/dev/null
   fi
+  if ! mkdir -p "$GADGET" 2>/dev/null; then
+    say "USBGADGET: configfs gadget directory refused"
+    return 1
+  fi
+  echo 0x04e8 > "$GADGET/idVendor" 2>/dev/null
+  echo 0x6860 > "$GADGET/idProduct" 2>/dev/null
+  mkdir -p "$GADGET/strings/0x409" 2>/dev/null
+  echo "Redline 7.2" > "$GADGET/strings/0x409/serialnumber" 2>/dev/null
+  echo "Redline 7.2 mainline" > "$GADGET/strings/0x409/product" 2>/dev/null
+  mkdir -p "$GADGET/functions/acm.usb0" "$GADGET/functions/acm.usb1" 2>/dev/null
+  mkdir -p "$GADGET/configs/c.1/strings/0x409" 2>/dev/null
+  echo "Redline console" > "$GADGET/configs/c.1/strings/0x409/configuration" 2>/dev/null
+  ln -s functions/acm.usb0 "$GADGET/configs/c.1/acm.usb0" 2>/dev/null
+  ln -s functions/acm.usb1 "$GADGET/configs/c.1/acm.usb1" 2>/dev/null
+  if echo "$UDC_NAME" > "$GADGET/UDC" 2>/dev/null; then
+    say "USBGADGET: bound to $UDC_NAME"
+    GADGET_MADE=yes
+    return 0
+  fi
+  say "USBGADGET: bind to $UDC_NAME refused"
+  return 1
+}
+if [ -n "$UDC_NAME" ]; then
+  make_gadget
 else
   say "USBGADGET: no UDC or no configfs"
 fi
@@ -247,13 +286,25 @@ done
 # wants a device, so say so. The role before and after is in the log.
 for r in /sys/class/usb_role_switch/*; do
   [ -e "$r" ] || continue
-  say "  role_switch $(basename "$r") role=$(cat "$r/role" 2>/dev/null)"
-  if echo device > "$r/role" 2>/dev/null; then
-    say "  role_switch $(basename "$r") forced to $(cat "$r/role" 2>/dev/null)"
-  else
-    say "  role_switch $(basename "$r") refused to change role"
-  fi
+  say "  role_switch $(basename "$r") role=$(cat "$r/role" 2>/dev/null) default=$(cat "$r/default_role" 2>/dev/null)"
 done
+
+# Keep it a device. The port can change its mind when the cable moves,
+# and a gadget is only useful on a controller that is a device.
+(
+  while true; do
+    force_device_role
+    # If the controller only showed up after the port was talked into
+    # being a device, the gadget still has to be made.
+    if [ "$GADGET_MADE" != yes ]; then
+      for u in /sys/class/udc/*; do
+        if [ -e "$u" ]; then UDC_NAME=$(basename "$u"); break; fi
+      done
+      [ -n "$UDC_NAME" ] && make_gadget
+    fi
+    sleep 5
+  done
+) &
 
 # The tty nodes appear once the function is created and the device node
 # is picked up by devtmpfs.
