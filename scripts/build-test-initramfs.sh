@@ -551,7 +551,10 @@ while true; do
   # Every tenth beat, the details of why: the command line the kernel
   # actually got, the modes the reboot driver published, and what the
   # kernel said about them.
-  if [ $((n % 10)) -eq 0 ]; then
+  # Every twentieth beat, not every tenth: the USB summary above is the
+  # thing a photograph of the screen has to show, and a status dump that
+  # pushes it off the top of the console hides the answer.
+  if [ $((n % 20)) -eq 0 ]; then
     {
       echo "--- status ---"
       echo "CMD: $(cat /proc/cmdline 2>/dev/null)"
