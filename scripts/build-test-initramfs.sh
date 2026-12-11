@@ -316,6 +316,32 @@ else
   say "USBGADGET: no UDC or no configfs"
 fi
 
+# --- the USB console ----------------------------------------------------
+#
+# The ACM function only creates its serial device once the host has
+# configured the gadget, so the device appears late - or never, if the
+# bind failed. A shell on it is the root shell over USB, which is the
+# thing this whole gadget effort is for, so the watcher starts now and
+# waits for the device rather than the other way round.
+(
+  while true; do
+    sleep 2
+    for t in /dev/ttyACM0 /dev/ttyACM1; do
+      [ -c "$t" ] || continue
+      # One shell per port, ever.
+      [ -e "/tmp/.shell${t##*/}" ] && continue
+      : > "/tmp/.shell${t##*/}" 2>/dev/null
+      say "USBGADGET: $t is there"
+      # The log on the port the host is reading, so the host sees the
+      # same answer as the screen without a photograph. In the
+      # background: a write to a port no host has opened yet can block,
+      # and the watcher must keep watching.
+      ( tail -n 60 "$LOGFILE" 2>/dev/null > "$t" 2>/dev/null ) &
+      sh -c 'exec sh' < "$t" > "$t" 2>&1 &
+    done
+  done
+) &
+
 # What the USB stack thinks it is doing. The full summary is printed at
 # the very end of the init, where the screen still shows it; this early
 # copy is here so that the answer survives an init that dies before it
