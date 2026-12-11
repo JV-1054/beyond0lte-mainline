@@ -2,23 +2,30 @@ version: 2.1
 
 # Setup config. This file does one thing and then hands over.
 #
-# CircleCI decides a job's `when` at config compilation time, and its
-# docs are explicit that a condition cannot read an environment
-# variable, so a decision cannot be exported from one job and read by
-# the next. A `setup: true` config with a single workflow is the
-# supported way to decide first and then continue the pipeline with the
-# answer: everything else lives in continue-config.yml.
+# CircleCI decides a workflow's `when` at config compilation time, and its
+# docs are explicit that a condition cannot read an environment variable,
+# so the decision cannot be made by a `when`. It has to be made before the
+# continuation config is compiled. That is what this file is for:
 #
 #   plan-build   asks scripts/needs-kernel-build.sh whether THIS commit
-#                touched anything the kernel or the boot image is made of
-#   continue     reads the answer back, then continues the pipeline with
-#                .circleci/continue-config.yml and run-kernel-build set
+#                touched anything the kernel or the boot image is made of,
+#                and persists the answer as /tmp/params.json
+#   continue     attaches that workspace and hands the file straight to
+#                continuation/continue, which reads the parameters from it
+#
+# The answer travels in a workspace, not through GitHub. An earlier version
+# of this posted a check run with the GitHub API and had `continue` query it
+# back. That needed a GITHUB_TOKEN this project does not have, so the check
+# run was never posted; `continue` then queried, found nothing, retried and
+# fell through to its "build" default - every commit, silently, which read
+# exactly like the classifier deciding to build. A credential is not needed
+# to answer a question one job can answer and the next job can read, and
+# adding one is adding something that can expire, be revoked or be missing.
 #
 # The classifier fails open - no usable base commit, a failed diff, an
-# unknown path all mean "build" - because losing a build is cheap next
-# to flashing a boot image that does not match its own sources. The read
-# side here is the opposite: anything other than an explicit "skip"
-# means build.
+# unknown path all mean "build" - because losing a build is cheap next to
+# flashing a boot image that does not match its own sources. The read side
+# is the opposite: anything other than an explicit "skip" means build.
 #
 # Requires the project setting: Advanced -> Enable dynamic config using
 # setup workflows.
@@ -43,45 +50,32 @@ jobs:
             set -uo pipefail
             decision=$(sh scripts/needs-kernel-build.sh HEAD^ HEAD)
             printf '%s\n' "$decision"
-            printf '%s\n' "$decision" > /tmp/kernel-build-decision.txt
-            bash scripts/needs-kernel-build-ci.sh "$decision"
-      - store_artifacts:
-          path: /tmp/kernel-build-decision.txt
-          destination: plan-build
+            # Only an explicit "0" skips. Everything else - a crash, a typo,
+            # an empty answer - builds. params.json is the whole hand-off.
+            run=1
+            case "$decision" in *RUN_KERNEL_BUILD=0*) run=0 ;; esac
+            printf '{"run-kernel-build":"%s"}\n' "$run" > /tmp/params.json
+            cat /tmp/params.json
+      - persist_to_workspace:
+          root: /tmp
+          paths:
+            - params.json
 
   continue:
     machine:
       image: ubuntu-2404:current
     steps:
-      - checkout
+      # The one file plan-build wrote. If this step cannot find it the job
+      # fails loudly, which is the point: a silent "build" is what hid the
+      # bug this replaced.
+      - attach_workspace:
+          at: /tmp
       - run:
-          name: Read the decision and continue the pipeline
+          name: Show the decision being handed over
           command: |
             set -uo pipefail
-            answer=1
-            if [ -n "${GITHUB_TOKEN:-}" ]; then
-              api=${GITHUB_API_URL:-https://api.github.com}
-              repo=${CIRCLE_PROJECT_USERNAME}/${CIRCLE_PROJECT_REPONAME}
-              # The check run is posted seconds before this job starts.
-              # Retry, and never read a timeout as "skip".
-              for attempt in 1 2 3 4 5; do
-                body=$(curl -sS \
-                  -H "Authorization: Bearer $GITHUB_TOKEN" \
-                  -H 'Accept: application/vnd.github+json' \
-                  "$api/repos/$repo/commits/$CIRCLE_SHA1/check-runs?check_name=kernel-build-needed" \
-                  || true)
-                case "$body" in
-                  *'"conclusion":"success"'*) answer=1; echo "decision: build the kernel"; break ;;
-                  *'"conclusion":"neutral"'*) answer=0; echo "decision: skip the kernel build"; break ;;
-                esac
-                echo "attempt $attempt: no decision published yet"
-                sleep 5
-              done
-            else
-              echo "no GITHUB_TOKEN: assuming the kernel changed and building"
-            fi
-            printf '{"run-kernel-build":"%s"}' "$answer" > /tmp/params.json
-            cat /tmp/params.json; printf '\n'
+            test -s /tmp/params.json || { echo "no /tmp/params.json from plan-build" >&2; exit 1; }
+            cat /tmp/params.json
       - continuation/continue:
           configuration_path: .circleci/continue-config.yml
           parameters: /tmp/params.json

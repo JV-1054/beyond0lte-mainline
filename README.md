@@ -137,11 +137,17 @@ anything it is built from.
    anything the kernel or the boot image is made of? Prose, card renders
    and `docs/` do not, so those pushes end here in about twenty seconds.
    It fails open — no usable base, a failed diff, an unrecognised path all
-   mean *build* — and it names the file that made it answer yes. The
-   verdict is posted on the commit as the check run
-   `kernel-build-needed` (`success` = build, `neutral` = skipped) and
-   reaches the rest of the pipeline as
-   `pipeline.parameters.run-kernel-build`.
+   mean *build* — and it names the file that made it answer yes. The answer
+   is written to `/tmp/params.json`, persisted as a workspace, and reaches
+   the continuation as `pipeline.parameters.run-kernel-build`. Nothing but
+   that one file crosses the boundary: no credential, no third party.
+
+   It used to be posted as a GitHub check run and read back by the next
+   job. That needed a `GITHUB_TOKEN` the project does not have, so the
+   check run was never posted and the read side fell through to "build"
+   every single time, which looked exactly like the classifier deciding
+   to build. Skipping a docs push is this section's whole purpose, so it
+   is worth knowing how it is carried.
 
 1. **`validate`** — merge the base config with the S10e fragment and assert
    every required option, each check printing PASS/FAIL and any offender
@@ -227,7 +233,6 @@ The rollback is the handset's own boot image, hash-pinned in
 | `.circleci/config.yml` | Setup config: decides whether this commit needs the expensive gates, then continues the pipeline |
 | `.circleci/continue-config.yml` | The gates: config/DTB validation, QEMU boot test, kernel and image build |
 | `scripts/needs-kernel-build.sh` | Decides whether a commit can have changed the kernel or the boot image |
-| `scripts/needs-kernel-build-ci.sh` | Posts that decision as a GitHub check run, so the continuation can read it |
 | `arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts` | Device tree |
 | `arch/arm64/configs/beyond0lte-android.fragment` | Configuration fragment |
 | `scripts/build-test-initramfs.sh` | Test initramfs builder (bring-up `/init`) |
