@@ -416,19 +416,33 @@ the kernel. Read off a live handset (LineageOS 23, Android 16):
 
 | Partition | `by-name` target | Content |
 | --- | --- | --- |
-| `sda25` | `system` | **no filesystem** — first 64 KiB are zeros |
-| `sda26` | `vendor` | `ext4`, `LABEL="vendor"` |
-| `sda27` | `product` | `ext4`, `LABEL="product"` |
+| `sda25` | `system` | the bootloader mounts its ROM installs here — `root=PARTUUID=…-system` |
+| `sda26` | `vendor` | `ext4`, `LABEL="vendor"`, mounted |
+| `sda27` | `product` | `ext4`, `LABEL="product"`, mounted |
 | `sda29` | `omr` | `ext4`, mounted at `/metadata` |
 | — | `super` | **does not exist**; `lpdump` fails, so no dynamic partitions |
 
-That booting ROM's root is `/dev/block/dm-0`, an ext4 filesystem with no
-partition behind it, and `/system` is just a directory on it. `sda25`
-has no filesystem at all, so there is nothing mounted at `/system` from
-storage. Before this kernel can boot a ROM, a ROM has to be on those
-partitions.
+That booting ROM's root is `/dev/block/dm-0`, and `/system` is just a
+directory on it: `dm-0` has 2,234,896 sectors against `sda25`'s
+11,673,600, so it is not mapping the whole system partition. Which part
+of it `dm-0` is composed of is not established — the device-tree by-name
+links are broken and `/sys/block/dm-*/dm/table` is not exposed.
 
-The kernel side is ready for one:
+That makes the state of `/system` at the packed-metadata level unknown,
+which matters, because recovery flashes to **`sda25`**. It is not the
+partition the installed ROM is running from. Either the ROM is running
+from an overlay whose lower layer is in `sda25`, in which case it is
+populated and recovery would overwrite it, or `dm-0` is composed of
+something else and `sda25` is stale.
+
+One read settles which, and it needs a privilege Android does not give
+out:
+
+```sh
+adb shell 'cmd dmctl dump-table dm-0'   # or: dmsetup table dm-0
+```
+
+The kernel side is ready for whatever is there:
 
 | Needed to mount an Android root | Config |
 | --- | --- |
@@ -446,6 +460,33 @@ to a ROM. Two more things stand in the way of a daily-driver boot:
   cannot mount it, and nothing short of the real `init` gets user data.
 - **`/system` may be erofs or ext4.** `vendor/etc/fstab*` lists both for
   every dynamic partition, so a stage-1 mount has to try both.
+
+### What reading the raw partitions does not tell you
+
+`dd` from `/dev/block/sdaN` under the running ROM returns zeros for
+partitions that demonstrably hold live filesystems — `sda26` (mounted,
+`LABEL="vendor"`) reads as zeros exactly like `sda25`. So a zero read
+proves nothing about content, and "the `system` partition is
+unformatted" was wrong when it was read that way.
+
+What can be relied on is the bootloader's own command line, which is
+what recovery reads when you tap *Install update*:
+
+```
+root=/dev/sda25  root=PARTUUID=52444E41-494F-2044-7379-7374656D0000
+```
+
+Tell-tale is the second word: `52444E41-494F-2044-7379-7374656D0000`
+spells `RDAN-IO-D-sy-stem` in ASCII, so that UUID *is* the partition
+labelled `system`. The bootloader points the ROM install at `sda25`,
+which leaves no doubt that `sda25` is where a ROM's `/system` belongs.
+Its size — 11,673,600 sectors, about 5.6 GiB — is plausible for a
+system image, and far too large for `dm-0`'s 2,234,896 sectors.
+
+Why a raw read comes back zero is not established; the UFS host hands
+out a wrapped block device and the ROM's mount path does not go through
+it unmediated. Treat raw block reads on this device as unreliable and
+mount, rather than `dd`, when the question is what is in a partition.
 
 ## Traps, from the first attempt
 

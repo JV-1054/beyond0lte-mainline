@@ -27,7 +27,7 @@
 | Bring-up `/init` | Verified on a real aarch64 kernel under QEMU, reaching the `ALIVE` heartbeat |
 | Device boot | The kernel runs on the handset; the boot image is flashed, the boot partition is restorable from `adb`, and the phone comes back |
 | Hand-off | Works, but the flag was never consumed on this SoC until now (see below) |
-| **Booting a ROM** | **Not yet** — the handset has no `system` filesystem to boot from; see [`docs/bringup.md` §8](docs/bringup.md) |
+| **Booting a ROM** | **Not yet** — no hand-over to a ROM's `init`, and what the running ROM is mounted over is unresolved; see [`docs/bringup.md` §8](docs/bringup.md) |
 | Rollback image | The handset's own boot image, hash-pinned and checked against the device |
 | Flashable package | `redline-flash.tar` — one member, `boot.img`, published by CI with `SHA256SUMS` |
 
@@ -59,9 +59,11 @@ next boot went to the download port by itself. Both are fixed, and the
 phone has since been restored from `adb` with the pinned image.
 
 What that leaves is not a kernel problem: see
-[`docs/bringup.md` §8](docs/bringup.md). There is no `system` filesystem
-on the handset for this kernel to boot into, so booting a ROM again
-starts with installing one.
+[`docs/bringup.md` §8](docs/bringup.md). There is no stage-1 hand-over
+to a ROM's `init`, so this kernel currently has nowhere to go after the
+gadget comes up — and the bootloader mounts its ROM installs at a
+partition no installed ROM is running from, which is worth one read
+before anything is flashed.
 
 ## Overview
 
@@ -188,7 +190,7 @@ The rollback is the handset's own boot image, hash-pinned in
 
 | Step | Why |
 | --- | --- |
-| Put a ROM on storage | Nothing to boot into until `system` holds a filesystem; see [`docs/bringup.md` §8](docs/bringup.md) |
+| Resolve what `dm-0` is | One `dmctl dump-table dm-0` decides whether `sda25` is the ROM's lower layer or stale — recovery writes there |
 | Confirm the log hand-off | The scratch partition is now found as `sda22`; one boot should leave `REDLINE-LOG-V1` in it |
 | Stage-1 hand-over to a ROM's `init` | Mount `system`/`vendor`/`product`/`odm` read-only and `exec` the real `init` instead of looping `ALIVE` |
 | Touch panel and input | The phone becomes usable rather than merely alive |
