@@ -246,19 +246,41 @@ build_gadget() {
   echo "Redline 7.2" > "$GADGET/strings/0x409/serialnumber" 2>/dev/null
   echo "Redline 7.2 mainline" > "$GADGET/strings/0x409/product" 2>/dev/null
   for fn in acm.usb0 acm.usb1; do
-    if ! mkdir -p "$GADGET/functions/$fn" 2>/dev/null; then
-      say "USBGADGET: could not create $fn: functions=$(ls "$GADGET/functions" 2>/dev/null | tr '\n' ' ')"
+    # The error text matters: "No such file or directory" from a
+    # function means the acm function type is not registered, while
+    # "File exists" means a previous pass already made it.
+    err=$(mkdir -p "$GADGET/functions/$fn" 2>&1)
+    if [ -n "$err" ]; then
+      say "USBGADGET: could not create $fn: $err"
     fi
   done
-  mkdir -p "$GADGET/configs/c.1/strings/0x409" 2>/dev/null
+  err=$(mkdir -p "$GADGET/configs/c.1/strings/0x409" 2>&1)
+  [ -n "$err" ] && say "USBGADGET: config directory: $err"
   echo "Redline console" > "$GADGET/configs/c.1/strings/0x409/configuration" 2>/dev/null
   # Linking a function into a configuration is what makes it real:
   # without the link the configuration is empty and the bind fails.
+  #
+  # The target of the link must be absolute. configfs resolves the
+  # target of a symlink at the moment the link is made, against the
+  # working directory of the process that made it - not against the
+  # directory the link lives in. A relative target of "functions/acm"
+  # therefore resolves to "/functions/acm" and the link fails with
+  # ENOENT, which leaves a configuration with no functions in it: that
+  # is the error the phone printed, and no amount of retrying fixes it.
   for fn in acm.usb0 acm.usb1; do
-    if ln -s "functions/$fn" "$GADGET/configs/c.1/$fn" 2>/dev/null; then
-      say "USBGADGET: linked $fn"
+    err=$(ln -s "$GADGET/functions/$fn" "$GADGET/configs/c.1/$fn" 2>&1)
+    if [ -n "$err" ]; then
+      # Second try: the same link, but made from inside the gadget
+      # directory, which is how the classic gadget scripts do it and
+      # works with a target that is relative to the link's parent.
+      err2=$(cd "$GADGET" && ln -s "functions/$fn" "configs/c.1/$fn" 2>&1)
+      if [ -z "$err2" ]; then
+        say "USBGADGET: linked $fn (relative)"
+      else
+        say "USBGADGET: could not link $fn: $err / $err2"
+      fi
     else
-      say "USBGADGET: could not link $fn"
+      say "USBGADGET: linked $fn"
     fi
   done
   GADGET_BUILT=yes
