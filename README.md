@@ -138,8 +138,10 @@ anything it is built from.
    and `docs/` do not, so those pushes end here in about twenty seconds.
    It fails open — no usable base, a failed diff, an unrecognised path all
    mean *build* — and it names the file that made it answer yes. The
-   answer travels to the rest of the pipeline as
-   `pipeline.parameters.run_kernel_build`.
+   verdict is posted on the commit as the check run
+   `kernel-build-needed` (`success` = build, `neutral` = skipped) and
+   reaches the rest of the pipeline as
+   `pipeline.parameters.run-kernel-build`.
 
 1. **`validate`** — merge the base config with the S10e fragment and assert
    every required option, each check printing PASS/FAIL and any offender
@@ -225,7 +227,7 @@ The rollback is the handset's own boot image, hash-pinned in
 | `.circleci/config.yml` | Setup config: decides whether this commit needs the expensive gates, then continues the pipeline |
 | `.circleci/continue-config.yml` | The gates: config/DTB validation, QEMU boot test, kernel and image build |
 | `scripts/needs-kernel-build.sh` | Decides whether a commit can have changed the kernel or the boot image |
-| `scripts/needs-kernel-build-ci.sh` | Publishes that decision where the setup config can read it |
+| `scripts/needs-kernel-build-ci.sh` | Posts that decision as a GitHub check run, so the continuation can read it |
 | `arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts` | Device tree |
 | `arch/arm64/configs/beyond0lte-android.fragment` | Configuration fragment |
 | `scripts/build-test-initramfs.sh` | Test initramfs builder (bring-up `/init`) |
@@ -236,7 +238,7 @@ The rollback is the handset's own boot image, hash-pinned in
 | `scripts/verify-avb.pl` | Checks the AVB footer against the stock salt |
 | `scripts/verify-boot-img.pl` | Host-side S-Boot/uniLoader image simulator |
 | `scripts/odin-auto.ps1` | Drives the real Odin window and reads its verdict |
-| `scripts/check-s10e-config.sh` | Configuration gate, shared by both CI jobs |
+| `scripts/check-s10e-config.sh` | Configuration gate, run by `validate` |
 | `scripts/check-dts-structure.pl` | Device tree structure checker |
 | `device-data/` | The device harvest: command line, memory map, kernel log, device tree, probes |
 | `docs/bringup.md` | Flash procedure, expected boot markers, evidence readback, the hand-off, rollback |

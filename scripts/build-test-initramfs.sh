@@ -869,11 +869,16 @@ if [ -z "$ROM_WHY" ]; then
       say "STAGE1: $name not found - stage 2 may mount it itself"
     fi
   done
-  # The dynamic linker is looked up at the path baked into the ELF, not
-  # through PATH, so it has to exist at that exact path.
-  if [ -e /system/bin/linker64 ] && [ ! -e /system/system/bin/linker64 ]; then
-    mkdir -p /system/system/bin 2>/dev/null
-    ln -sf /system/bin/linker64 /system/system/bin/linker64 2>/dev/null
+  # The dynamic linker is named by the ELF's PT_INTERP, not found through
+  # PATH. Read the interpreter instead of guessing which path a given
+  # Android version uses: on this ROM /system/bin/init asks for
+  # /system/bin/bootstrap/linker64, which is a plain file in the system
+  # image - no symlink needed. If a ROM asks for something else, and it
+  # is not there, the exec will fail and say so, which is more useful
+  # than a symlink to a path nothing reads.
+  INTERP=$(sed -n 's/.*program interpreter: \(.*\)\]/\1/p' /system/bin/init 2>/dev/null | head -n 1)
+  if [ -n "$INTERP" ] && [ ! -e "$INTERP" ]; then
+    say "STAGE1: $INTERP (the interpreter /system/bin/init asks for) is missing"
   fi
   export ANDROID_ROOT=/system
   export ANDROID_DATA=/data
