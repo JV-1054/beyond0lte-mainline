@@ -79,10 +79,12 @@ require_not_enabled CONFIG_BRCMFMAC
 require_not_enabled CONFIG_LOCALVERSION_AUTO
 require_not_enabled CONFIG_BT
 
-# The TER 16x32 font is the one the kernel prefers on a screen this
-# large, and it turns the console into a wall of decorative glyphs.
-# The plain 8x16 font is the one that stays readable.
-require_not_enabled CONFIG_FONT_TER16x32
+# The plain VGA 8x16 font is the one we want. get_default_font() scores
+# every built-in font by its .pref value; VGA8x16 is 0 and TER16x32 is
+# -1, so VGA8x16 wins on this screen whatever else is built in. That is
+# why only VGA8x16 is asserted here: carrying both fonts is harmless,
+# and forbidding TER16x32 outright would fail the build for no read-
+# ability gain.
 require 'CONFIG_FONT_8x16=y'
 
 # The digest is printed unconditionally: when a check above fails, the

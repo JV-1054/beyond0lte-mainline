@@ -61,20 +61,21 @@ mkdir -p "$ROOT/bin" "$ROOT/sbin" "$ROOT/proc" "$ROOT/sys" "$ROOT/dev" \
   "$ROOT/usr/bin" "$ROOT/usr/sbin"
 
 cp "$BUSYBOX_BIN" "$ROOT/bin/busybox"
+# The initramfs carries the shell once, at bin/busybox, executable.
 chmod 0755 "$ROOT/bin/busybox"
-# Hardcoded applet list: no host execution needed, works for a
-# cross-arch binary that cannot run on the build host.
+# Every applet is a link to it, never a copy: a host whose ln does not
+# really create links (MSYS without winsymlinks) would otherwise put a
+# 1.1 MB copy of busybox under every applet name.
 for applet in sh ash mount umount cat ls uname dmesg hostname lsmod insmod \
   modprobe depmod mdev mkdir sleep grep find sort head tail zcat gzip \
   cp rm ln poweroff reboot sync dd wc date tr setsid getty login stty \
-  ps kill env id whoami groups tty more less vi awk sed expr cut paste \
-  tee touch mv mkdir rmdir chmod chown basename dirname readlink realpath \
+  ps kill env id whoami groups tty more vi sed expr cut paste \
+  tee touch mv rmdir chmod chown basename dirname readlink realpath \
   md5sum sha1sum stat df du free ifconfig ip route ping netstat arp \
-  tar gzip gunzip zcat bzip2 unzip xz sha256sum \
-  awk sort uniq comm split seq nl tac printf test true false yes no \
-  read source . exit export unset alias umask ulimit stty clear wget \
-  telnetd httpd; do
-  ln -sf busybox "$ROOT/bin/$applet"
+  tar gunzip bzip2 unzip xz sha256sum \
+  uniq comm split seq nl tac printf test true false yes \
+  clear wget telnetd httpd; do
+  ln -s busybox "$ROOT/bin/$applet"
 done
 
 # --- the userland ------------------------------------------------------
