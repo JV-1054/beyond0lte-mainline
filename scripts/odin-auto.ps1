@@ -318,7 +318,7 @@ while ((Get-Date) -lt $deadline) {
         $seen = $cur
         foreach ($line in ($cur -split "`r?`n")) {
             $l = $line.Trim()
-            if ($l -match 'PASS|FAIL|All threads completed|Removed|ERROR|SetupConnection|Complete\(Write\)|Get PIT') {
+            if ($l -match 'PASS|FAIL|All threads completed|Removed|ERROR|SetupConnection|Complete\(Write\)|Get PIT|NAND Write') {
                 Say ('log: ' + $l)
             }
         }
@@ -329,7 +329,16 @@ while ((Get-Date) -lt $deadline) {
         # Matching the word FAIL on the whole log instead is wrong twice
         # over: -match is case-insensitive in PowerShell, so "failed 0"
         # matched it and a successful flash was reported as FAIL.
-        if ($cur -match 'succeed\s+1\s*/\s*failed\s+0') { $result = 'PASS' }
+        #
+        # The summary line alone is not enough either. Odin prints it
+        # after a phone that walked off the bus mid-transfer: the
+        # connection thread finished, so it says "succeed 1 / failed 0",
+        # and nothing was ever written. A real flash writes something,
+        # and it says so:
+        #   <ID:0/005> NAND Write Start!!
+        # so that line is required for a PASS.
+        if ($cur -match 'succeed\s+1\s*/\s*failed\s+0' -and
+            $cur -match 'NAND Write Start') { $result = 'PASS' }
         else { $result = 'FAIL' }
         break
     }
