@@ -94,6 +94,26 @@ grep -E 'LOCALVERSION|PSTORE|BRCMFMAC|^CONFIG_BT=|KSU|MMC_DW_EXYNOS|ARCH_EXYNOS|
 	"$CONFIG" || printf '(no matching lines)\n'
 printf -- '--- end digest ---\n'
 
+# The root has to be named in both boot command lines, not one. S-Boot
+# overwrites the device tree's chosen/bootargs with the boot image
+# header's command line, so the header is what the kernel normally sees;
+# the device tree covers the path where it is not. Shipping root= in only
+# one of them leaves a boot with nothing to mount, which cannot be caught
+# by booting CI's initramfs - so it is caught here instead.
+root_check() {	# <label> <file>
+	_r=scripts/package-boot-img.py
+	[ "$2" = devicetree ] && _r=arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+	if grep -q -- 'root=/dev/sda25' "$_r" && grep -q -- 'rootwait' "$_r"; then
+		printf 'PASS: %s names root=/dev/sda25 rootwait\n' "$1"
+	else
+		printf 'FAIL: %s does not name root=/dev/sda25 rootwait in %s\n' \
+			"$1" "$_r" >&2
+		fail=1
+	fi
+}
+root_check 'boot image header cmdline' bootimg
+root_check 'device tree bootargs' devicetree
+
 if [ "$fail" -ne 0 ]; then
 	printf 'CONFIG ASSERTIONS FAILED\n' >&2
 	exit 1

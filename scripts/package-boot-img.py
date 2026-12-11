@@ -60,6 +60,13 @@ CMDLINE = (
     # tree's bootargs, so the hand-off request has to be made here to
     # survive the handover.
     " handoff=download"
+    # And so does the root, for the same reason. Without it the kernel
+    # has nothing to mount and never runs the initramfs's /init. Keep
+    # this in step with the device tree's chosen/bootargs: whichever
+    # path the handset takes, the kernel has to end up with a root.
+    " root=/dev/sda25"
+    " rootwait"
+)
 )
 BOOT_PARTITION_SIZE = 57_671_680  # SM-G970F boot partition, measured
 SIZE_MARGIN = 2 * 1024 * 1024     # keep 2 MiB headroom, as upstream packager

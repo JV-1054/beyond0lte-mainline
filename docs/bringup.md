@@ -554,9 +554,15 @@ already handled in this tree, and each is worth remembering:
 - **The bootloader replaces the device tree's bootargs.** S-Boot builds
   the kernel's command line from the boot image header and writes it over
   `chosen/bootargs`, so diagnostics that live only in the device tree are
-  gone by the time the kernel reads it. The console, the log level, the
-  panic timeout and the watchdog stop are all in the boot image's command
-  line as well, and the checker asserts each of them.
+  gone by the time the kernel reads it. This bit only once the header
+  started carrying `root=`: the device tree alone could not have booted
+  anything, because the boot image's line never named a root. The
+  console, the log level, the panic timeout, the watchdog stop *and*
+  `root=/dev/sda25 rootwait` therefore live in
+  `scripts/package-boot-img.py`, with the device tree keeping a matching
+  copy for the path where the header line is not used. Two copies is a
+  liability, so they are kept identical on purpose and neither is
+  decorative.
 - **The UFS host enumerates as `sd*`, not `mmcblk*`.** Scans for a
   partition by `mmcblk*pN` find nothing on this SoC. The scratch
   partition is resolved through `/dev/block/by-name/dqmdbg` first for
