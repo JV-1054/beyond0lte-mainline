@@ -143,6 +143,71 @@ port turns "hold a key to get to the download port" into "type
 `/bin/reboot-cmd download`". Both are guarded: if the controller does
 not come up, the initramfs says so and carries on.
 
+#### Why the gadget did not appear
+
+The first gadget build flashed cleanly, booted, and the host saw nothing:
+no `VID_04E8`, no COM port, not even a device that failed to enumerate.
+
+The phone was in LineageOS at the time, rooted, which turned out to be
+the most useful thing in the room: the vendor device tree could be read
+out of the running kernel, and the Type-C chip could be talked to
+directly.
+
+The chip answers on two I2C addresses on the PMIC bus. The PMIC itself is
+at `0x66`, the charger at `0x69`, and the Type-C function at `0x25` - the
+last one is not in the vendor device tree, because the vendor's MFD driver
+makes it a child of the PMIC instead, but it is there, and it answers:
+
+```sh
+adb shell 'echo 13-0025 > /sys/bus/i2c/drivers/dummy/unbind'
+adb shell 'i2cget -y 13 0x25 0x0a'
+```
+
+Two registers tell the whole story:
+
+| Register | Value | Meaning |
+| --- | --- | --- |
+| `CC_STATUS0` (`0x0a`) | `0xb1` | low bits `001`: the port is the Type-C **source** |
+| `PD_STATUS1` (`0x0d`) | `0x47` | `DFP` clear: the data role is a **device** |
+
+So the chip knew the phone was a USB device: it had run the role swap in
+the session before and was still reporting it.
+
+The driver did not read it that way. It took the attach handler's word
+for the data role - host, because the port sources VBUS - and only
+corrected it when a PD interrupt said the role had changed. A boot that
+finds the cable already plugged in gets no such interrupt: the attach
+happened before the driver was listening. The role stayed host, the DWC3
+was switched to host mode, and **a controller in host mode registers no
+UDC at all**, so the gadget had nothing to bind to. The phone was not
+broken and the gadget was not wrong; the port had decided that the phone
+was in charge, and the controller had believed it.
+
+Three fixes, in the order they belong:
+
+1. the driver asks the firmware for the data role on every resync,
+   instead of waiting for an interrupt that may never come;
+2. the initramfs asks the role switch for a device *before* it waits for
+   a UDC, and again while it waits;
+3. the gadget is made again if the controller turns up late, and the role
+   is re-asserted in the background, because the port changes its mind
+   when the cable moves.
+
+#### The handset has no storage in this kernel
+
+The log used to leave the phone by photograph. The next step was to have
+the phone write the log somewhere the host can read, and the obvious
+place was a scratch partition - `dqmdbg`, GPT partition 22, 16 MiB of raw
+space that Android never touches.
+
+The kernel has no storage driver at all: the S10e is UFS, not eMMC, and
+there is no UFS driver in the tree and no UFS node in the device tree.
+So there is no `/dev/mmcblk*p22` to write to, and that log channel has
+nothing to write to. What is left is the ramoops region the device tree
+already reserves for the vendor's debug snapshot (`0xeb308000`), which
+the kernel fills with the console continuously and the vendor's kernel
+reads back as `/sys/fs/pstore/console-ramoops-0`.
+
 #### What the rings turn out to hold
 
 The rings are not emptied by a reboot, so the first thing the test
