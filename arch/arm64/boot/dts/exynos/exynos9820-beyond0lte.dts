@@ -33,15 +33,38 @@
 
 	chosen {
 		/* Android boot args. S-Boot normally supplies these; uniLoader
-		 * passes only our DTB, so they live here. hardware=exynos9820
-		 * matches the ROM's fstab.exynos9820 (Samsung platform name).
+		 * passes only our DTB, so they live here.
 		 *
 		 * Bring-up diagnostics: loglevel=7 so every /dev/kmsg write
 		 * from the test initramfs reaches the pstore console ring,
 		 * pause_on_oops=1 to freeze instead of reboot on oops, and
 		 * s3c2410_wdt.tmr_atboot=0 so the mainline driver stops the
-		 * S-Boot-armed cluster watchdog at probe. */
-		bootargs = "console=tty0 loglevel=7 printk.devkmsg=on androidboot.hardware=exynos9820 androidboot.super_partition=system androidboot.boot_devices=soc@0/13d60000.ufs androidboot.verifiedbootstate=orange androidboot.selinux=permissive androidboot.serialno=beyond0lte001 firmware_class.path=/vendor/firmware brcmfmac.roamoff=1 brcmfmac.host_wake=gpa0:7 pcie_aspm=off exynos9820_sleep.mode=3 pd_ignore_unused clk_ignore_unused pause_on_oops=1 s3c2410_wdt.tmr_atboot=0 handoff=download";
+		 * S-Boot-armed cluster watchdog at probe.
+		 *
+		 * root= is not optional here. S-Boot builds its cmdline from
+		 * the boot image header, which uniLoader does not fill in, so
+		 * without this the kernel has no root to mount and never runs
+		 * the initramfs's /init - stage 1 included. The ROM's own
+		 * cmdline says root=/dev/sda25 (PARTUUID
+		 * 52444E41-494F-2044-7379-7374656D0000, which spells
+		 * "RDAN-IO-D-sy-stem"), and sda25 is the system partition
+		 * that dm-0 is layered over.
+		 *
+		 * rootwait, not a retry loop: UFS registers its block device
+		 * after the fs drivers are built in, so the root is usually
+		 * not there on the first probe.
+		 *
+		 * Known gap, deliberately not papered over: the androidboot.*
+		 * keys here are the ones S-Boot's cmdline used, but init does
+		 * not read the cmdline - it reads properties, and only imports
+		 * them from /system/etc/prop.default, which this ROM does not
+		 * have. So androidboot.boot_devices= does not become
+		 * ro.boot.boot_devices= (S-Boot writes the short form,
+		 * 13d60000.ufs, which is what first-stage mount needs), and
+		 * ro.hardware stays empty, which makes
+		 * `import /init.${ro.hardware}.rc` a no-op. Fixing that means
+		 * writing the properties, not the cmdline. */
+		bootargs = "console=tty0 loglevel=7 printk.devkmsg=on androidboot.hardware=exynos9820 androidboot.super_partition=system androidboot.boot_devices=soc@0/13d60000.ufs androidboot.verifiedbootstate=orange androidboot.selinux=permissive androidboot.serialno=beyond0lte001 firmware_class.path=/vendor/firmware brcmfmac.roamoff=1 brcmfmac.host_wake=gpa0:7 pcie_aspm=off exynos9820_sleep.mode=3 pd_ignore_unused clk_ignore_unused pause_on_oops=1 s3c2410_wdt.tmr_atboot=0 handoff=download root=/dev/sda25 rootwait ro init=/init";
 
 		framebuffer0: framebuffer@ca000000 {
 			compatible = "simple-framebuffer";
