@@ -163,7 +163,7 @@
 			op-sink-microwatt = <15000000>;
 
 			ports {
-				#address-cells = <0>;
+				#address-cells = <1>;
 				#size-cells = <0>;
 
 				port@0 {
