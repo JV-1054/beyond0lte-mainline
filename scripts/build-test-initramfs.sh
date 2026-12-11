@@ -137,7 +137,11 @@ done
   for w in /dev/watchdog0 /dev/watchdog1 /dev/watchdog; do
     echo V > "$w" 2>/dev/null
   done
-  p=$((p+1)); echo "PET $p" > "$OUT" 2>/dev/null
+  # The pet beat goes to the log ring only, never to the screen. The
+  # screen is one page, and a line every two seconds scrolls the USB
+  # summary - the thing a photograph has to show - off the top in
+  # under a minute.
+  p=$((p+1)); echo "PET $p" > /dev/kmsg 2>/dev/null
   sleep 2
 done) &
 echo "WDLOG: petting loop running" > "$OUT" 2>/dev/null
@@ -219,9 +223,16 @@ say "USBGADGET: udc=${UDC_NAME:-none}"
 # after the port has been talked into being a device.
 GADGET_MADE=no
 BIND_REFUSED=no
-make_gadget() {
-  [ "$GADGET_MADE" = yes ] && return 0
-  [ -n "$UDC_NAME" ] || return 1
+GADGET_BUILT=no
+
+# The gadget's description is made once. A function instance may be
+# linked into a configuration exactly once: linking it a second time
+# is refused with -EEXIST, and if the configuration ends up with no
+# linked function the bind fails with "needs at least one function"
+# and -EINVAL. So a retry must never rebuild the description - it
+# retries the bind, and nothing else.
+build_gadget() {
+  [ "$GADGET_BUILT" = yes ] && return 0
   if mkdir -p /sys/kernel/config 2>/dev/null; then
     mount -t configfs none /sys/kernel/config 2>/dev/null
   fi
@@ -234,11 +245,37 @@ make_gadget() {
   mkdir -p "$GADGET/strings/0x409" 2>/dev/null
   echo "Redline 7.2" > "$GADGET/strings/0x409/serialnumber" 2>/dev/null
   echo "Redline 7.2 mainline" > "$GADGET/strings/0x409/product" 2>/dev/null
-  mkdir -p "$GADGET/functions/acm.usb0" "$GADGET/functions/acm.usb1" 2>/dev/null
+  for fn in acm.usb0 acm.usb1; do
+    if ! mkdir -p "$GADGET/functions/$fn" 2>/dev/null; then
+      say "USBGADGET: could not create $fn: functions=$(ls "$GADGET/functions" 2>/dev/null | tr '\n' ' ')"
+    fi
+  done
   mkdir -p "$GADGET/configs/c.1/strings/0x409" 2>/dev/null
   echo "Redline console" > "$GADGET/configs/c.1/strings/0x409/configuration" 2>/dev/null
-  ln -s functions/acm.usb0 "$GADGET/configs/c.1/acm.usb0" 2>/dev/null
-  ln -s functions/acm.usb1 "$GADGET/configs/c.1/acm.usb1" 2>/dev/null
+  # Linking a function into a configuration is what makes it real:
+  # without the link the configuration is empty and the bind fails.
+  for fn in acm.usb0 acm.usb1; do
+    if ln -s "functions/$fn" "$GADGET/configs/c.1/$fn" 2>/dev/null; then
+      say "USBGADGET: linked $fn"
+    else
+      say "USBGADGET: could not link $fn"
+    fi
+  done
+  GADGET_BUILT=yes
+  say "USBGADGET: description built (configs/c.1: $(ls "$GADGET/configs/c.1" 2>/dev/null | tr '\n' ' '))"
+  return 0
+}
+
+make_gadget() {
+  [ "$GADGET_MADE" = yes ] && return 0
+  [ -n "$UDC_NAME" ] || return 1
+  build_gadget || return 1
+
+  # The bind is the one step that cannot be quietly retried: the error
+  # it leaves in the kernel log is the answer to the gadget question.
+  # Say which UDC is being asked, so "udc ... failed to start redline"
+  # has a known cause.
+  say "USBGADGET: binding $UDC_NAME"
   if echo "$UDC_NAME" > "$GADGET/UDC" 2>/dev/null; then
     say "USBGADGET: bound to $UDC_NAME"
     GADGET_MADE=yes
@@ -544,16 +581,16 @@ dmesg | grep -iE 'dwc3|xhci|usb|phy|max77705|typec|role|gadget' | tail -n 30
 n=0
 while true; do
   n=$((n+1))
-  echo "ALIVE $n" > "$OUT" 2>/dev/null
+  echo "ALIVE $n" > /dev/kmsg 2>/dev/null
   # The reason, on every beat: the console keeps the last lines only,
   # so a one-off line at boot is gone by the time anybody looks.
   echo "HANDOFF: $HANDOFF ($HANDOFF_WHY)" > "$OUT" 2>/dev/null
   # Every tenth beat, the details of why: the command line the kernel
   # actually got, the modes the reboot driver published, and what the
   # kernel said about them.
-  # Every twentieth beat, not every tenth: the USB summary above is the
-  # thing a photograph of the screen has to show, and a status dump that
-  # pushes it off the top of the console hides the answer.
+  # Every twentieth beat, not every tenth, and to the log ring only:
+  # the USB summary above is what a photograph of the screen has to
+  # show, and a status dump on the console hides the answer.
   if [ $((n % 20)) -eq 0 ]; then
     {
       echo "--- status ---"
@@ -570,7 +607,7 @@ while true; do
         echo "--- pstore $(basename "$f") ---"
         tail -n 40 "$f" 2>/dev/null
       done
-    } > "$OUT" 2>/dev/null
+    } > /dev/kmsg 2>/dev/null
   fi
   [ -n "$LOG" ] && sync
   # Give the kernel time to settle, then hand over. Thirty beats are
@@ -578,6 +615,23 @@ while true; do
   # short enough that the host is not left waiting.
   if [ "$HANDOFF" = download ] && [ "$n" -ge 30 ]; then
     echo "MARKER: HANDOFF_DOWNLOAD" > "$OUT" 2>/dev/null
+    # The last thing the phone shows before it goes back to the
+    # download port is the answer to the USB question. Re-print it,
+    # so the console's own kernel messages have not pushed it away.
+    say "--- USB summary (before the hand-off) ---"
+    for u in /sys/class/udc/*; do
+      [ -e "$u" ] || continue
+      say "  udc $(basename "$u") state=$(cat "$u/state" 2>/dev/null)"
+    done
+    [ -n "$UDC_NAME" ] || say "  udc: none"
+    for r in /sys/class/usb_role_switch/*; do
+      [ -e "$r" ] || continue
+      say "  role_switch $(basename "$r") role=$(cat "$r/role" 2>/dev/null)"
+    done
+    say "  typec_port: $(ls /sys/class/typec_port 2>/dev/null | tr '\n' ' ')"
+    say "  functions: $(ls /sys/kernel/config/usb_gadget/*/functions 2>/dev/null | tr '\n' ' ')"
+    say "  configs: $(ls /sys/kernel/config/usb_gadget/*/configs/c.1 2>/dev/null | tr '\n' ' ')"
+    dmesg | grep -iE 'dwc3|udc|configfs|gadget|acm' | tail -n 8
     sync
     sleep 2
     # The helper only comes back if the reboot syscall was refused.
