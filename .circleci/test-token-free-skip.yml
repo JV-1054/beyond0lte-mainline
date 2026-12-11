@@ -1,0 +1,101 @@
+version: 2.1
+
+# Throwaway probe, deleted as soon as it has answered.
+#
+# The question: can a pipeline skip the 24-minute build on a docs-only push
+# without needing a GitHub token? The shipped design asks GitHub for a check
+# run, and this project has no GITHUB_TOKEN - so it never skipped at all and
+# fell through to "build" every time.
+#
+# This tests the cheap alternative: CIRCLE_USERNAME is injected into every
+# build with no credential, and GitHub evaluates `author:` server-side, so
+# there is nothing to authenticate.
+
+setup: true
+
+orbs:
+  continuation: circleci/continuation@1.1.0
+
+jobs:
+  plan-build:
+    machine:
+      image: ubuntu-2404:current
+    steps:
+      - checkout
+      - run:
+          name: Classify, and prove the token is absent
+          command: |
+            set -uo pipefail
+            echo "CIRCLE_USERNAME=${CIRCLE_USERNAME:-<unset>}"
+            echo "GITHUB_TOKEN set? ${GITHUB_TOKEN:+yes}"
+            decision=$(sh scripts/needs-kernel-build.sh HEAD^ HEAD)
+            printf '%s\n' "$decision"
+            run=1
+            case "$decision" in *RUN_KERNEL_BUILD=0*) run=0 ;; esac
+            printf '{"run-kernel-build":"%s"}' "$run" > /tmp/params.json
+            cat /tmp/params.json
+      - continuation/continue:
+          configuration_path: .circleci/test-token-free-skip.yml
+          parameters: /tmp/params.json
+
+  fast:
+    machine:
+      image: ubuntu-2404:current
+    steps:
+      - run:
+          name: Stand-in for the cheap gates
+          command: echo "fast gate reached"
+
+  expensive:
+    machine:
+      image: ubuntu-2404:current
+    steps:
+      - run:
+          name: Stand-in for the 24-minute build
+          command: echo "EXPENSIVE BUILD RAN - the skip did not work"
+
+workflows:
+  # A. What the shipped design does: ask GitHub. The repo is public, so an
+  #    anonymous query succeeds and simply finds nothing.
+  probe-github:
+    jobs:
+      - run:
+          name: Does GitHub's check-runs API answer anonymously?
+          command: |
+            set -uo pipefail
+            repo=JV-1054/beyond0lte-mainline
+            out=$(curl -sS -o /tmp/body -w '%{http_code}' \
+              "https://api.github.com/repos/$repo/commits/$CIRCLE_SHA1/check-runs?check_name=kernel-build-needed")
+            echo "HTTP $out"
+            head -c 300 /tmp/body; echo
+
+  # B. The alternative: no token, CIRCLE_USERNAME + a server-side condition.
+  probe-author:
+    when: << pipeline.parameters.run-kernel-build >> == "1"
+    jobs:
+      - run:
+          name: Who does CircleCI think committed this?
+          command: echo "CIRCLE_USERNAME=${CIRCLE_USERNAME:-<unset>}"
+
+  # C. The mechanism itself, both ways, unconditionally.
+  probe-gate-off:
+    when: << pipeline.parameters.run-kernel-build >> == " distract "
+    jobs:
+      - fast
+
+  probe-gate-on:
+    when: << pipeline.parameters.run-kernel-build >> == "1"
+    jobs:
+      - fast
+      - expensive:
+          requires: [fast]
+
+  probe-gate-neutral:
+    when: << pipeline.parameters.run-kernel-build >> == "0"
+    jobs:
+      - fast
+
+parameters:
+  run-kernel-build:
+    type: string
+    default: "1"
