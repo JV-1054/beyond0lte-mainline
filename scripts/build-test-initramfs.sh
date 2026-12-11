@@ -65,7 +65,7 @@ chmod 0755 "$ROOT/bin/busybox"
 # cross-arch binary that cannot run on the build host.
 for applet in sh mount umount cat ls uname dmesg hostname lsmod insmod \
   modprobe depmod mdev mkdir sleep grep find sort head tail zcat gzip \
-  cp rm ln poweroff reboot sync; do
+  cp rm ln poweroff reboot sync dd wc date tr; do
   ln -sf busybox "$ROOT/bin/$applet"
 done
 
@@ -109,6 +109,17 @@ fi
 # above fails.
 echo "ICDBG3: INIT ENTERED" > "$OUT" 2>/dev/null
 
+# Our own copy of the log. Everything the phone says should end up in a
+# file as well as on the screen: the screen can only be read by a person
+# with a camera, and that is the one part of this loop that needs a
+# person in it.
+LOGFILE=/tmp/redline.log
+: > "$LOGFILE"
+say() {
+  echo "$*"
+  echo "$*" >> "$LOGFILE" 2>/dev/null
+}
+
 # V14 finding: S-Boot arms the multistage cluster watchdog (cl2, 0x10060000)
 # and the mainline driver's tmr_atboot=0 stop does not disarm it, so the
 # phone reboots ~30 s in. Pet every watchdog device immediately - devtmpfs
@@ -143,12 +154,11 @@ mount -t pstore pstore /sys/fs/pstore 2>/dev/null
 mkdir -p /dev/pts /run /tmp
 mdev -s 2>/dev/null
 
-echo "=== S10e mainline test initramfs ==="
+say "=== S10e mainline test initramfs ==="
 hostname s10e 2>/dev/null || echo s10e > /proc/sys/kernel/hostname
-uname -a
-cat /proc/version
-echo "--- cmdline ---"
-cat /proc/cmdline
+say "$(uname -a)"
+say "--- cmdline ---"
+say "$(cat /proc/cmdline)"
 
 echo "MARKER: INIT_START"
 echo "MARKER: INIT_START" > "$OUT" 2>/dev/null
@@ -178,7 +188,7 @@ while [ $i -lt 15 ]; do
   sleep 1
   i=$((i+1))
 done
-echo "USBGADGET: udc=${UDC_NAME:-none}"
+say "USBGADGET: udc=${UDC_NAME:-none}"
 if [ -n "$UDC_NAME" ] && { mkdir -p /sys/kernel/config 2>/dev/null; mount -t configfs none /sys/kernel/config 2>/dev/null; }; then
   if mkdir -p "$GADGET" 2>/dev/null; then
     echo 0x04e8 > "$GADGET/idVendor" 2>/dev/null
@@ -192,16 +202,45 @@ if [ -n "$UDC_NAME" ] && { mkdir -p /sys/kernel/config 2>/dev/null; mount -t con
     ln -s functions/acm.usb0 "$GADGET/configs/c.1/acm.usb0" 2>/dev/null
     ln -s functions/acm.usb1 "$GADGET/configs/c.1/acm.usb1" 2>/dev/null
     if echo "$UDC_NAME" > "$GADGET/UDC" 2>/dev/null; then
-      echo "USBGADGET: bound to $UDC_NAME"
+      say "USBGADGET: bound to $UDC_NAME"
     else
-      echo "USBGADGET: bind to $UDC_NAME refused"
+      say "USBGADGET: bind to $UDC_NAME refused"
     fi
   else
-    echo "USBGADGET: configfs gadget directory refused"
+    say "USBGADGET: configfs gadget directory refused"
   fi
 else
-  echo "USBGADGET: no UDC or no configfs"
+  say "USBGADGET: no UDC or no configfs"
 fi
+
+# What the USB stack actually thinks it is doing. When the gadget does
+# not show up on the host, the difference between "the controller never
+# probed", "the controller probed and the port is a charger" and "the
+# gadget bound and the phone never presented itself" is visible here and
+# nowhere else.
+say "--- USB state ---"
+for u in /sys/class/udc/*; do
+  [ -e "$u" ] || continue
+  say "  udc $(basename "$u") state=$(cat "$u/state" 2>/dev/null)"
+done
+for r in /sys/class/usb_role_switch/*; do
+  [ -e "$r" ] || continue
+  say "  role_switch $(basename "$r") role=$(cat "$r/role" 2>/dev/null) default=$(cat "$r/default_role" 2>/dev/null)"
+done
+for p in /sys/class/typec_port/*; do
+  [ -e "$p" ] || continue
+  say "  typec_port $(basename "$p")"
+  for a in role data_role connected orientation; do
+    say "    $a=$(cat "$p/$a" 2>/dev/null)"
+  done
+done
+for drv in /sys/bus/i2c/drivers/max77705-usbc \
+           /sys/bus/platform/drivers/dwc3 \
+           /sys/bus/platform/drivers/exynos-dwc3 \
+           /sys/bus/platform/drivers/phy-exynos5-usbdrd; do
+  [ -d "$drv" ] || continue
+  say "  driver $(basename "$drv"): $(ls "$drv" 2>/dev/null | tr '\n' ' ')"
+done
 
 # The tty nodes appear once the function is created and the device node
 # is picked up by devtmpfs.
@@ -314,13 +353,58 @@ dmesg | grep -i -E 'bcm4775|sensorhub|kernelsu' \
 
 echo "--- dmesg tail (last 80) ---"
 dmesg | tail -n 80
-echo "MARKER: INIT_COMPLETE looping forever (hold Power to exit)"
+say "MARKER: INIT_COMPLETE looping forever (hold Power to exit)"
 echo "MARKER: INIT_COMPLETE" > "$OUT" 2>/dev/null
 if [ -n "$LOG" ]; then
   cat /proc/kmsg >> "$LOG" &
   echo "SDLOG: kmsg streaming to $LOG"
 fi
 sync
+
+# --- leaving the log where the host can read it ---------------------------
+#
+# A screen can only be read by a person with a camera. The handset has
+# a partition Android never touches (dqmdbg: GPT partition 22, 16 MiB
+# of raw space, outside every filesystem), so the init writes the log
+# there and the host reads it back with adb after putting the stock boot
+# back. The first four bytes of that partition are a flag: if the host
+# writes "RD01" there before flashing this image, the phone writes its
+# log and then hands itself back to the download port, and the whole
+# round trip needs nobody's hands at all.
+say "--- leaving the log for the host ---"
+dmesg >> "$LOGFILE" 2>/dev/null
+TARGET=""
+for d in /dev/mmcblk*; do
+  [ -b "$d" ] || continue
+  for p in "$d"p*; do
+    [ -b "$p" ] || continue
+    n=${p##*p}
+    sz=$(cat "/sys/class/block/$(basename "$p")/size" 2>/dev/null)
+    if [ "$n" = "22" ] && [ "$sz" = "32768" ]; then
+      TARGET="$p"
+    fi
+  done
+done
+RETURN=""
+if [ -n "$TARGET" ]; then
+  {
+    echo "REDLINE-LOG-V1"
+    echo "kernel: $(uname -a)"
+    echo "cmdline: $(cat /proc/cmdline)"
+    cat "$LOGFILE"
+  } > /tmp/redline-out.txt 2>/dev/null
+  # Offset 64 KiB: the flag lives at the start of the partition.
+  dd if=/tmp/redline-out.txt of="$TARGET" bs=4096 seek=16 conv=notrunc 2>/dev/null
+  say "LOGDUMP: wrote $(wc -c < /tmp/redline-out.txt) bytes to $TARGET"
+  FLAG=$(dd if="$TARGET" bs=4 count=1 2>/dev/null | tr -d '\000')
+  if [ "$FLAG" = "RD01" ]; then
+    say "LOGDUMP: flag RD01 found - handing back to the download port"
+    dd if=/dev/zero of="$TARGET" bs=4 count=1 2>/dev/null
+    RETURN=download
+  fi
+else
+  say "LOGDUMP: no scratch partition found (wanted mmcblk*p22 of 32768 sectors)"
+fi
 
 # Hand-off to the host, on request only.
 #
@@ -354,7 +438,7 @@ for m in /sys/class/reboot-mode/*/reboot_modes \
   fi
 done
 HANDOFF=none
-if grep -qs 'handoff=download' /proc/cmdline 2>/dev/null; then
+if grep -qs 'handoff=download' /proc/cmdline 2>/dev/null || [ "$RETURN" = download ]; then
   if [ -n "$MODES" ] && grep -qw download "$MODES" 2>/dev/null; then
     if [ -x /bin/reboot-cmd ]; then
       HANDOFF=download
