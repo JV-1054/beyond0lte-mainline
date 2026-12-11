@@ -717,6 +717,8 @@ static void max77705_usbc_set_data_role(struct max77705_usbc *u,
 	usb_role_switch_set_role(u->role_sw, role == TYPEC_HOST ?
 				 USB_ROLE_HOST : USB_ROLE_DEVICE);
 	typec_set_data_role(u->port, role);
+	dev_info(u->dev, "data role is %s\n",
+		 role == TYPEC_HOST ? "host" : "device");
 	u->data_role = role;
 }
 
@@ -1289,7 +1291,8 @@ static void max77705_usbc_update_cc(struct max77705_usbc *u, u8 cc_status0)
 		return;
 	}
 
-	dev_dbg(u->dev, "ccstat %d -> %d\n", old, ccstat);
+	dev_info(u->dev, "CC_STATUS0 is %02x, ccstat %d -> %d\n",
+		 cc_status0, old, ccstat);
 	u->ccstat = ccstat;
 
 	switch (ccstat) {
@@ -1339,6 +1342,9 @@ static void max77705_usbc_update_data_role(struct max77705_usbc *u)
 		return;
 
 	role = (pd_status1 & MAX77705_PD_DATAROLE_DFP) ? TYPEC_HOST : TYPEC_DEVICE;
+
+	dev_info(u->dev, "PD_STATUS1 is %02x, the firmware says the data role is %s\n",
+		 pd_status1, role == TYPEC_HOST ? "host" : "device");
 
 	/*
 	 * The firmware owns the data role: it runs the DR swap itself and
@@ -2169,9 +2175,21 @@ static int max77705_usbc_probe(struct i2c_client *client)
 		goto err_put_connector;
 
 	u->role_sw = fwnode_usb_role_switch_get(connector);
-	if (IS_ERR(u->role_sw)) {
-		ret = dev_err_probe(dev, PTR_ERR(u->role_sw), "role switch\n");
-		goto err_put_connector;
+	if (IS_ERR_OR_NULL(u->role_sw)) {
+		/*
+		 * A port with no controller to switch is still a port: the
+		 * CC lines, the power role and the USB-C state machine
+		 * all work without one. Refusing to probe here would leave
+		 * the port unmanaged - the phone then sources VBUS into
+		 * the machine it is plugged into and nobody tells the
+		 * controller what to be - which is worse than a controller
+		 * that cannot be told to change its mind.
+		 */
+		dev_warn(dev, "no role switch for this connector, the data role cannot be switched\n");
+		u->role_sw = NULL;
+	} else {
+		dev_info(dev, "role switch found, it says %s\n",
+			 usb_role_string(usb_role_switch_get_role(u->role_sw)));
 	}
 
 	cap.type = TYPEC_PORT_DRP;

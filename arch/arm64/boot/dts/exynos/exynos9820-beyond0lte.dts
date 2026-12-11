@@ -152,6 +152,16 @@
 		connector {
 			compatible = "usb-c-connector";
 			label = "USB-C";
+			/*
+			 * The role switch of the controller this port is
+			 * wired to. Without it the Type-C driver cannot
+			 * find the switch, fails to probe, and the port is
+			 * left unmanaged: the phone sources VBUS into the
+			 * host and the controller ends up in host mode,
+			 * where it registers no UDC for a gadget to bind
+			 * to.
+			 */
+			usb-role-switch = <&usbdrd_dwc3>;
 			power-role = "dual";
 			data-role = "dual";
 			try-power-role = "sink";
@@ -179,9 +189,19 @@
 };
 
 &usbdrd_dwc3 {
-	dr_mode = "otg";
-	usb-role-switch;
-	role-switch-default-mode = "peripheral";
+	/*
+	 * The controller is a plain USB device. "otg" was tried and it
+	 * does not work: the OTG block of this controller reads an
+	 * unconnected cable and hands the port to the host side, so the
+	 * phone enumerates the machine it is plugged into instead of
+	 * being enumerated by it, and a host-mode controller registers
+	 * no UDC at all for a gadget to bind to.
+	 *
+	 * The Type-C port still owns the CC lines and the 5 V, and the
+	 * phone still draws its power from the host; the controller just
+	 * stops having an opinion about it.
+	 */
+	dr_mode = "peripheral";
 
 	port {
 		usbdrd_dwc3_hs: endpoint {

@@ -218,6 +218,7 @@ say "USBGADGET: udc=${UDC_NAME:-none}"
 # once now, and once later if the controller only registers its UDC
 # after the port has been talked into being a device.
 GADGET_MADE=no
+BIND_REFUSED=no
 make_gadget() {
   [ "$GADGET_MADE" = yes ] && return 0
   [ -n "$UDC_NAME" ] || return 1
@@ -243,7 +244,11 @@ make_gadget() {
     GADGET_MADE=yes
     return 0
   fi
-  say "USBGADGET: bind to $UDC_NAME refused"
+  # Only the first refusal gets a line. The retry loop below runs every
+  # five seconds and the screen has one page: a summary that scrolls
+  # itself away is worse than no summary.
+  [ "$BIND_REFUSED" = yes ] || say "USBGADGET: bind to $UDC_NAME refused"
+  BIND_REFUSED=yes
   return 1
 }
 if [ -n "$UDC_NAME" ]; then
@@ -252,38 +257,15 @@ else
   say "USBGADGET: no UDC or no configfs"
 fi
 
-# What the USB stack actually thinks it is doing. When the gadget does
-# not show up on the host, the difference between "the controller never
-# probed", "the controller probed and the port is a charger" and "the
-# gadget bound and the phone never presented itself" is visible here and
-# nowhere else.
+# What the USB stack thinks it is doing. The full summary is printed at
+# the very end of the init, where the screen still shows it; this early
+# copy is here so that the answer survives an init that dies before it
+# gets that far.
 say "--- USB state ---"
 for u in /sys/class/udc/*; do
   [ -e "$u" ] || continue
   say "  udc $(basename "$u") state=$(cat "$u/state" 2>/dev/null)"
 done
-for r in /sys/class/usb_role_switch/*; do
-  [ -e "$r" ] || continue
-  say "  role_switch $(basename "$r") role=$(cat "$r/role" 2>/dev/null) default=$(cat "$r/default_role" 2>/dev/null)"
-done
-for p in /sys/class/typec_port/*; do
-  [ -e "$p" ] || continue
-  say "  typec_port $(basename "$p")"
-  for a in role data_role connected orientation; do
-    say "    $a=$(cat "$p/$a" 2>/dev/null)"
-  done
-done
-for drv in /sys/bus/i2c/drivers/max77705-usbc \
-           /sys/bus/platform/drivers/dwc3 \
-           /sys/bus/platform/drivers/exynos-dwc3 \
-           /sys/bus/platform/drivers/phy-exynos5-usbdrd; do
-  [ -d "$drv" ] || continue
-  say "  driver $(basename "$drv"): $(ls "$drv" 2>/dev/null | tr '\n' ' ')"
-done
-
-# The Type-C port decides what the USB controller does, and a port that
-# sources VBUS is a host until a role swap says otherwise. The gadget
-# wants a device, so say so. The role before and after is in the log.
 for r in /sys/class/usb_role_switch/*; do
   [ -e "$r" ] || continue
   say "  role_switch $(basename "$r") role=$(cat "$r/role" 2>/dev/null) default=$(cat "$r/default_role" 2>/dev/null)"
@@ -516,6 +498,46 @@ if grep -qs 'handoff=download' /proc/cmdline 2>/dev/null || [ "$RETURN" = downlo
   fi
 fi
 echo "HANDOFF: $HANDOFF" > "$OUT" 2>/dev/null
+
+# --- the USB summary, last ------------------------------------------------
+#
+# This is the last thing on the screen, so it is what a photograph of the
+# phone shows. It has to answer, in one page, the question the whole
+# gadget effort exists for: is the phone a USB device yet, and if not,
+# why not.
+#
+# The three answers that matter:
+#   - "udc: none"                  the controller never registered a UDC
+#   - "udc=..." with a role of      the controller is there, but it is a
+#     "none"                         host, or nothing asked it to be a
+#                                    device
+#   - "udc=... state=configured"  the gadget bound, so the host should
+#                                 see the phone
+say "--- USB summary ---"
+for u in /sys/class/udc/*; do
+  [ -e "$u" ] || continue
+  say "  udc $(basename "$u") state=$(cat "$u/state" 2>/dev/null)"
+done
+[ -n "$UDC_NAME" ] || say "  udc: none"
+for r in /sys/class/usb_role_switch/*; do
+  [ -e "$r" ] || continue
+  say "  role_switch $(basename "$r") role=$(cat "$r/role" 2>/dev/null) default=$(cat "$r/default_role" 2>/dev/null)"
+done
+[ -d /sys/class/usb_role_switch ] || say "  role_switch: none"
+for p in /sys/class/typec_port/*; do
+  [ -e "$p" ] || continue
+  say "  typec_port $(basename "$p") role=$(cat "$p/role" 2>/dev/null) data=$(cat "$p/data_role" 2>/dev/null) connected=$(cat "$p/connected" 2>/dev/null) orient=$(cat "$p/orientation" 2>/dev/null)"
+done
+for drv in /sys/bus/i2c/drivers/max77705-usbc \
+           /sys/bus/platform/drivers/dwc3 \
+           /sys/bus/platform/drivers/exynos-dwc3 \
+           /sys/bus/platform/drivers/phy-exynos5-usbdrd; do
+  [ -d "$drv" ] || continue
+  say "  driver $(basename "$drv"): $(ls "$drv" 2>/dev/null | tr '\n' ' ')"
+done
+say "  typec chip: $(ls /sys/bus/i2c/devices/13-0025 2>/dev/null | tr '\n' ' ')"
+say "--- USB log ---"
+dmesg | grep -iE 'dwc3|xhci|usb|phy|max77705|typec|role|gadget' | tail -n 30
 
 n=0
 while true; do
