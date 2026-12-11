@@ -489,6 +489,17 @@ and on every heartbeat:
 | `MARKER: STAGE1_EXEC` | stage 1 found a ROM and handed the boot to it |
 | `MARKER: STAGE1_SHELL: <why>` | it did not, and this is the reason |
 
+The rest of the choreography, for reading a serial log without the
+source open:
+
+| Marker | Meaning |
+| --- | --- |
+| `MARKER: INIT_START` | first write; the kernel ran our `/init` at all |
+| `MARKER: INIT_COMPLETE` | the bring-up stages finished in order |
+| `MARKER: PSTORE_DUMPED` | the previous boot's pstore files have been dumped to the console — what follows is what the last crash said |
+| `MARKER: USBGADGET_READY` | the CDC-ACM gadget came up, so the phone can be logged from without the serial pads |
+| `MARKER: HANDOFF_DOWNLOAD` | the boot sat in the shell for the whole window, so it is returning to the download port rather than resetting. Last marker before the host waits |
+
 The reason is the useful half. "no system partition to mount" and
 `/dev/block/dm-3 did not mount as erofs, ext4 or f2fs` are different
 jobs — the first means no ROM is installed, the second means one is and
@@ -503,6 +514,26 @@ when stage 1 hands over:
   cannot mount it, and nothing short of the real `init` gets user data.
 - **`/system` may be erofs or ext4.** `vendor/etc/fstab*` lists both for
   every dynamic partition, so a stage-1 mount has to try both.
+
+And one gap in the hand-off itself, recorded here because it is the next
+thing after `root=` and it is a property problem, not a command-line one.
+`init` does not read `/proc/cmdline` for properties; it imports them from
+`/system/etc/prop.default`, and **this ROM does not ship that file**. So
+the `androidboot.*` words our device tree and `boot.img` header carry
+reach only what reads the command line directly - the kernel, and
+`fs_mgr`'s own first-stage mount. They do not become `ro.boot.*`.
+
+Two consequences, measured rather than assumed:
+
+- `ro.hardware` stays empty, so `import /init.${ro.hardware}.rc` in
+  `init.rc` expands to a path that does not exist. **Harmless here**: this
+  ROM ships no `init.exynos9820.rc` either, so the import was always a
+  no-op. Worth knowing before "fixing" it.
+- `ro.boot.boot_devices` is never set, and first-stage mount resolves
+  partitions through `/dev/block/bootdevice/by-name`, a symlink S-Boot
+  leaves behind and we do not. Stage 1 recreates it from
+  `androidboot.boot_devices`, accepting either spelling
+  (`13d60000.ufs` or the device-tree path `soc@0/13d60000.ufs`).
 
 ### What reading the raw partitions does not tell you
 
