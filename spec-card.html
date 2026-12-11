@@ -61,7 +61,7 @@
           <svg width="40" height="40" viewBox="0 0 64 64" style="flex:none" aria-hidden="true"><polygon points="36,4 16,34 28,34 24,60 48,28 35,28" fill="#ff0000"/></svg>
           <div class="title">REDLINE <span class="accent">LINUX 7.2</span></div>
         </div>
-        <div class="pill">V13 · BOOTED · SELF-HANDOFF</div>
+        <div class="pill">V14 · KERNEL BOOTED · ROM PENDING</div>
       </div>
       <div class="sub">Samsung Galaxy S10e · SM-G970F · beyond0lte · Exynos 9820</div>
     </div>
@@ -121,13 +121,15 @@
 
     <div class="sect">
       <div class="hd"><span class="k">What comes next</span><span class="tag">IN ORDER OF VALUE</span></div>
-      <div class="kv"><span class="name">USB console</span><span class="desc">CDC-ACM gadget · <b>one port carries the kernel log as text</b>, the other a root shell — no more photographing the screen</span></div>
+      <div class="kv"><span class="name">A ROM on storage</span><span class="desc"><code>system</code> holds <b>no filesystem</b> on this handset — nothing to boot into until one is installed</span></div>
+      <div class="kv"><span class="name">Confirm the log hand-off</span><span class="desc">the scratch partition is now found as <b>sda22</b>; one boot should leave <b>REDLINE-LOG-V1</b> in it</span></div>
+      <div class="kv"><span class="name">Stage-1 hand-over</span><span class="desc">mount the ROM partitions read-only and <b>exec its init</b>, instead of looping ALIVE</span></div>
       <div class="kv"><span class="name">Touch</span><span class="desc">panel + input · the phone becomes usable rather than merely alive</span></div>
-      <div class="kv"><span class="name">Userspace</span><span class="desc">Android or a small init, instead of the bring-up initramfs</span></div>
+      <div class="kv"><span class="name">/data</span><span class="desc"><b>file-based encrypted</b> · without Android's init there is no user data, only a bring-up boot</span></div>
       <div class="kv"><span class="name">Radio</span><span class="desc">the vendor <b>bcmdhd</b> is out; mainline brcmfmac does not speak BCM4375 — the long one</span></div>
     </div>
 
-    <div class="warn" style="background:rgba(63,185,80,.10); border-color:rgba(63,185,80,.32); color:#8fdca0;">✓ <b>Booted on the handset.</b> Odin reported <b>succeed 1 / failed 0</b> on the flash; the console shows <b>ICDBG3: INIT ENTERED</b>, the watchdog petting loop and the ALIVE heartbeat, still counting 23 minutes later. The bring-up kernel runs. The panel driver and a userspace come later — this is the kernel alive on the device, nothing more.</div>
+    <div class="warn" style="background:rgba(63,185,80,.10); border-color:rgba(63,185,80,.32); color:#8fdca0;">✓ <b>The kernel boots on the handset.</b> Odin reported <b>succeed 1 / failed 0</b>; the console shows <b>ICDBG3: INIT ENTERED</b>, the watchdog petting loop and the ALIVE heartbeat. <b>Not</b> that a ROM boots — there is no <code>system</code> filesystem to boot from, and <code>/data</code> is FBE. The handset has been restored from its pinned boot image.</div>
 
     <div class="foot">
       <span class="stat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#3fb950" stroke-width="2.4" stroke-linecap="round"><path d="M4 12l5 5L20 6"/></svg>Simulator <b>v2</b> — PIC header · memory map · FDT cells · initramfs exec checks</span>
