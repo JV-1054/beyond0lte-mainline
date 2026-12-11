@@ -55,10 +55,35 @@ require 'CONFIG_PSTORE_PMSG=y'
 require 'CONFIG_SENSORS_ET5XX=y'
 require 'CONFIG_LOCALVERSION="-beyond0lte-mainline-s10e"'
 
+# The USB gadget: a CDC-ACM function and the configfs plumbing it is
+# built with. Without these there is no console or shell over the
+# cable, only the screen.
+require 'CONFIG_USB_CONFIGFS=y'
+require 'CONFIG_USB_CONFIGFS_ACM=y'
+require 'CONFIG_USB_F_ACM=y'
+require 'CONFIG_USB_U_SERIAL=y'
+
+# The phone's own storage. Without the UFS controller there is no
+# filesystem to put a root on and no place for a log that outlives
+# the boot.
+require 'CONFIG_SCSI_UFSHCD=y'
+require 'CONFIG_SCSI_UFSHCD_PLATFORM=y'
+require 'CONFIG_SCSI_UFS_EXYNOS=y'
+require 'CONFIG_PHY_SAMSUNG_UFS=y'
+require 'CONFIG_EXT4_FS=y'
+require 'CONFIG_F2FS_FS=y'
+require 'CONFIG_EFI_PARTITION=y'
+
 require_not_enabled CONFIG_PSTORE_COMPRESS
 require_not_enabled CONFIG_BRCMFMAC
 require_not_enabled CONFIG_LOCALVERSION_AUTO
 require_not_enabled CONFIG_BT
+
+# The TER 16x32 font is the one the kernel prefers on a screen this
+# large, and it turns the console into a wall of decorative glyphs.
+# The plain 8x16 font is the one that stays readable.
+require_not_enabled CONFIG_FONT_TER16x32
+require 'CONFIG_FONT_8x16=y'
 
 # The digest is printed unconditionally: when a check above fails, the
 # log itself shows what the configuration actually looks like.

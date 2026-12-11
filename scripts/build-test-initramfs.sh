@@ -56,18 +56,92 @@ ROOT=$(mktemp -d)
 trap 'rm -rf "$ROOT"' EXIT
 
 mkdir -p "$ROOT/bin" "$ROOT/sbin" "$ROOT/proc" "$ROOT/sys" "$ROOT/dev" \
-  "$ROOT/run" "$ROOT/root" "$ROOT/tmp" \
-  "$ROOT/lib/modules" "$ROOT/lib/firmware/brcm"
+  "$ROOT/run" "$ROOT/root" "$ROOT/tmp" "$ROOT/etc" "$ROOT/var" "$ROOT/home" \
+  "$ROOT/lib/modules" "$ROOT/lib/firmware/brcm" \
+  "$ROOT/usr/bin" "$ROOT/usr/sbin"
 
 cp "$BUSYBOX_BIN" "$ROOT/bin/busybox"
 chmod 0755 "$ROOT/bin/busybox"
 # Hardcoded applet list: no host execution needed, works for a
 # cross-arch binary that cannot run on the build host.
-for applet in sh mount umount cat ls uname dmesg hostname lsmod insmod \
+for applet in sh ash mount umount cat ls uname dmesg hostname lsmod insmod \
   modprobe depmod mdev mkdir sleep grep find sort head tail zcat gzip \
-  cp rm ln poweroff reboot sync dd wc date tr; do
+  cp rm ln poweroff reboot sync dd wc date tr setsid getty login stty \
+  ps kill env id whoami groups tty more less vi awk sed expr cut paste \
+  tee touch mv mkdir rmdir chmod chown basename dirname readlink realpath \
+  md5sum sha1sum stat df du free ifconfig ip route ping netstat arp \
+  tar gzip gunzip zcat bzip2 unzip xz sha256sum \
+  awk sort uniq comm split seq nl tac printf test true false yes no \
+  read source . exit export unset alias umask ulimit stty clear wget \
+  telnetd httpd; do
   ln -sf busybox "$ROOT/bin/$applet"
 done
+
+# --- the userland ------------------------------------------------------
+#
+# The initramfs is not just a RAM disk with one shell in it: it is the
+# root filesystem the phone boots into. These are the pieces a real
+# system has, and without them the shell on the USB console is a shell
+# in a vacuum: no account, no home, no place to write a log.
+cat > "$ROOT/etc/passwd" <<'PASSWD'
+root:x:0:0:root:/root:/bin/sh
+daemon:x:1:1:daemon:/:/bin/false
+shell:x:2:2:shell:/:/bin/false
+PASSWD
+
+cat > "$ROOT/etc/group" <<'GROUP'
+root:x:0:
+daemon:x:1:
+shell:x:2:
+GROUP
+
+# A login with no password, on a phone that is usually connected to a
+# trusted host by cable. The screen lock of the phone is not the
+# security boundary here.
+cat > "$ROOT/etc/shadow" <<'SHADOW'
+root::19000:0:99999:7:::
+daemon:*:19000:0:99999:7:::
+shell:*:19000:0:99999:7:::
+SHADOW
+
+cat > "$ROOT/etc/issue" <<'ISSUE'
+Redline 7.2 - mainline Linux for the Galaxy S10e.
+
+ISSUE
+
+cat > "$ROOT/etc/motd" <<'MOTD'
+This is the Redline mainline kernel running on a Galaxy S10e.
+The userland is busybox; the kernel is the phone's own hardware.
+
+MOTD
+
+cat > "$ROOT/etc/hosts" <<'HOSTS'
+127.0.0.1	localhost redline
+::1		localhost ip6-localhost
+HOSTS
+
+cat > "$ROOT/etc/fstab" <<'FSTAB'
+# <device>	<dir>	<type>	<options>		<dump>	<pass>
+proc		/proc	proc		defaults		0	0
+sysfs		/sys	sysfs		defaults		0	0
+devtmpfs	/dev	devtmpfs	defaults		0	0
+FSTAB
+
+cat > "$ROOT/root/.profile" <<'PROFILE'
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export HOME=/root
+export TERM=linux
+export PS1='redline # '
+alias ll='ls -l'
+PROFILE
+
+: > "$ROOT/etc/profile"
+cat > "$ROOT/etc/profile" <<'PROFILE2'
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export HOME=/root
+export TERM=linux
+export PS1='redline # '
+PROFILE2
 
 cp -a "$MODULES_DIR" "$ROOT/lib/modules/"
 # modules_install leaves build/source symlinks to the build tree.
@@ -337,10 +411,43 @@ fi
       # background: a write to a port no host has opened yet can block,
       # and the watcher must keep watching.
       ( tail -n 60 "$LOGFILE" 2>/dev/null > "$t" 2>/dev/null ) &
+      # A banner, so the host sees what the port is before the prompt.
+      {
+        echo ""
+        echo "Redline 7.2 - mainline Linux on a Galaxy S10e."
+        echo "This is a root shell on the phone, over USB."
+        echo ""
+      } > "$t" 2>/dev/null
       sh -c 'exec sh' < "$t" > "$t" 2>&1 &
     done
   done
 ) &
+
+# --- storage ------------------------------------------------------------
+#
+# The UFS controller is built into the kernel, so the phone's own
+# storage appears as /dev/sda without any module loading. It is the
+# difference between an initramfs and a system: something that outlives
+# the boot, and somewhere for a root filesystem to live.
+#
+# The partitions are mounted read-only. The phone is a working device
+# with the user's own data on it, and a bring-up kernel has no business
+# writing to it.
+STORAGE=none
+mkdir -p /mnt/disk
+for d in /dev/sda /dev/sda[0-9]*; do
+  [ -b "$d" ] || continue
+  say "STORAGE: $d"
+  for fs in ext4 f2fs ext2; do
+    if mkdir -p "/mnt/disk/$fs" 2>/dev/null &&
+       mount -t "$fs" -o ro "$d" "/mnt/disk/$fs" 2>/dev/null; then
+      STORAGE="$d ($fs)"
+      say "STORAGE: $d mounted read-only as $fs"
+      break
+    fi
+  done
+done
+say "STORAGE: $STORAGE"
 
 # What the USB stack thinks it is doing. The full summary is printed at
 # the very end of the init, where the screen still shows it; this early
@@ -623,6 +730,8 @@ for drv in /sys/bus/i2c/drivers/max77705-usbc \
   say "  driver $(basename "$drv"): $(ls "$drv" 2>/dev/null | tr '\n' ' ')"
 done
 say "  typec chip: $(ls /sys/bus/i2c/devices/13-0025 2>/dev/null | tr '\n' ' ')"
+say "  storage: ${STORAGE:-none}"
+say "  block devices: $(ls /dev/sda* 2>/dev/null | tr '\n' ' ')"
 say "--- USB log ---"
 dmesg | grep -iE 'dwc3|xhci|usb|phy|max77705|typec|role|gadget' | tail -n 30
 

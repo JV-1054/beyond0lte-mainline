@@ -1030,10 +1030,8 @@
 					<0 0>,
 					<0 0>;
 
-#if 0
 			pinctrl-names = "default";
 			pinctrl-0 = <&ufs_rst_n &ufs_refclk_out>;
-#endif
 
 			phys = <&ufs_phy>;
 			phy-names = "ufs-phy";
@@ -1041,7 +1039,11 @@
 			dma-coherent;
 			samsung,sysreg = <&sysreg_fsys1 0x700>;
 
-			status = "disabled";
+			/* The storage is the reason this kernel can be more
+			 * than an initramfs: with the UFS controller up,
+			 * the phone's own partitions are there and a real
+			 * root filesystem can live on them. */
+			status = "okay";
 		};
 
 		ufs_phy: ufs-phy@13d64000 {

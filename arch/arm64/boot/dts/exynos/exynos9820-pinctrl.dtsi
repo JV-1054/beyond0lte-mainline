@@ -494,6 +494,26 @@
 		interrupt-controller;
 		#interrupt-cells = <2>;
 	};
+
+	/* The UFS controller's reset line and its reference clock output,
+	 * taken from the stock device tree (pinctrl@13C40000). The reset
+	 * line is what holds the controller and its PHY in reset while the
+	 * kernel brings them up; the clock output feeds the PHY's
+	 * reference clock. Neither pin may be left to their reset state:
+	 * the controller stays dead. */
+	ufs_rst_n {
+		samsung,pins = "gpf3-1";
+		samsung,pin-function = <2>;
+		samsung,pin-pud = <0>;
+		samsung,pin-con-pdn = <3>;
+	};
+
+	ufs_refclk_out {
+		samsung,pins = "gpf3-0";
+		samsung,pin-function = <2>;
+		samsung,pin-pud = <0>;
+		samsung,pin-con-pdn = <3>;
+	};
 };
 
 &pinctrl_peric0 {
