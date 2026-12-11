@@ -11,6 +11,10 @@
 # Normal rules (sorted alphabetically)
 #
 .*
+# CI config is dot-directory content, not scratch. config.yml is exempted
+# the same way by the rule below; the continuation config is a second
+# config file, so it needs the same exemption or CI cannot find it.
+!.circleci/
 *.a
 *.asn1.[ch]
 *.bc

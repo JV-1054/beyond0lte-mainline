@@ -22,12 +22,12 @@
 
 | Area | State |
 | --- | --- |
-| CI pipeline | Operational — configuration gate, QEMU boot gate, kernel build, package assembly |
+| CI pipeline | Operational — skips the expensive gate for prose, runs config, QEMU boot, kernel build and package assembly |
 | Kernel tree | Verified at build time — release string, configuration assertions, DTB markers |
 | Bring-up `/init` | Verified on a real aarch64 kernel under QEMU, reaching the `ALIVE` heartbeat |
 | Device boot | The kernel runs on the handset; the boot image is flashed, the boot partition is restorable from `adb`, and the phone comes back |
 | Hand-off | Works, but the flag was never consumed on this SoC until now (see below) |
-| **Booting a ROM** | **Not yet** — no hand-over to a ROM's `init`, and what the running ROM is mounted over is unresolved; see [`docs/bringup.md` §8](docs/bringup.md) |
+| **Booting a ROM** | **Not yet** — stage 1 hands over as soon as it finds a `/system/bin/init`, and no ROM has been confirmed there; see [`docs/bringup.md` §8](docs/bringup.md) |
 | Rollback image | The handset's own boot image, hash-pinned and checked against the device |
 | Flashable package | `redline-flash.tar` — one member, `boot.img`, published by CI with `SHA256SUMS` |
 
@@ -59,11 +59,13 @@ next boot went to the download port by itself. Both are fixed, and the
 phone has since been restored from `adb` with the pinned image.
 
 What that leaves is not a kernel problem: see
-[`docs/bringup.md` §8](docs/bringup.md). There is no stage-1 hand-over
-to a ROM's `init`, so this kernel currently has nowhere to go after the
-gadget comes up — and the bootloader mounts its ROM installs at a
-partition no installed ROM is running from, which is worth one read
-before anything is flashed.
+[`docs/bringup.md` §8](docs/bringup.md). The init now has a stage 1: it
+finds `/system/bin/init` on a ROM's `system`, mounts the read-only
+partitions around it and `exec`s it, or stays in the shell and says why
+on every heartbeat. What has not happened is watching that succeed on a
+real ROM — and the bootloader mounts its ROM installs at a partition no
+installed ROM is running from, which is worth one read before anything
+is flashed.
 
 ## Overview
 
@@ -126,7 +128,18 @@ first attempt's failure modes are in
 
 ## Pipeline
 
-Every push runs three gates, in this order:
+Every push runs the gates below. The last one costs half an hour of 4-vCPU
+box time, so a cheap job decides first whether this commit can have changed
+anything it is built from.
+
+0. **`plan-build`** — `scripts/needs-kernel-build.sh` diffs the commit
+   against its parent and answers one question: does this change touch
+   anything the kernel or the boot image is made of? Prose, card renders
+   and `docs/` do not, so those pushes end here in about twenty seconds.
+   It fails open — no usable base, a failed diff, an unrecognised path all
+   mean *build* — and it names the file that made it answer yes. The
+   answer travels to the rest of the pipeline as
+   `pipeline.parameters.run_kernel_build`.
 
 1. **`validate`** — merge the base config with the S10e fragment and assert
    every required option, each check printing PASS/FAIL and any offender
@@ -134,11 +147,19 @@ Every push runs three gates, in this order:
    the DTBs.
 2. **`test-initramfs-qemu`** — build the test initramfs and boot it on a
    real aarch64 kernel under QEMU: it must mount `/dev`, pet the watchdogs,
-   print its markers and reach the `ALIVE` heartbeat.
+   print its markers, reach the `ALIVE` heartbeat, and reach a stage-1
+   decision that names why it stayed in the shell.
 3. **`build-beyond0lte`** — build kernel, modules, DTB and initramfs; pack
    the uniLoader payload into `boot.img`; re-parse that image with
    `scripts/verify-boot-img.pl` and cross-check every embedded blob against
    the artifact it came from — before Odin ever sees it.
+
+The gates are described in `.circleci/continue-config.yml`; the decision is
+`config.yml`, a `setup: true` config, because CircleCI resolves a workflow's
+`when` at config compilation time and a condition cannot read an environment
+variable, so a job cannot pass its answer to the next one any other way.
+That needs the project setting *Advanced → Enable dynamic config using setup
+workflows*.
 
 The build job publishes its outputs: `Image`, the DTB, the initramfs,
 `boot.img`, `redline-flash.tar`, `SHA256SUMS`, the resolved configuration
@@ -192,7 +213,7 @@ The rollback is the handset's own boot image, hash-pinned in
 | --- | --- |
 | Resolve what `dm-0` is | One `dmctl dump-table dm-0` decides whether `sda25` is the ROM's lower layer or stale — recovery writes there |
 | Confirm the log hand-off | The scratch partition is now found as `sda22`; one boot should leave `REDLINE-LOG-V1` in it |
-| Stage-1 hand-over to a ROM's `init` | Mount `system`/`vendor`/`product`/`odm` read-only and `exec` the real `init` instead of looping `ALIVE` |
+| Watch stage 1 decide | One flash shows whether it finds `/system/bin/init`; `STAGE1_SHELL: <why>` names the blocker |
 | Touch panel and input | The phone becomes usable rather than merely alive |
 | `/data` unlock | It is file-based encrypted; without Android's `init` there is no user data, only a bring-up boot |
 | Wi-Fi and Bluetooth | The vendor `bcmdhd` is out of the question; mainline `brcmfmac` does not support the BCM4375, so this is the long one |
@@ -201,7 +222,10 @@ The rollback is the handset's own boot image, hash-pinned in
 
 | Path | Contents |
 | --- | --- |
-| `.circleci/config.yml` | The three gates: config/DTB validation, QEMU boot test, kernel and image build |
+| `.circleci/config.yml` | Setup config: decides whether this commit needs the expensive gates, then continues the pipeline |
+| `.circleci/continue-config.yml` | The gates: config/DTB validation, QEMU boot test, kernel and image build |
+| `scripts/needs-kernel-build.sh` | Decides whether a commit can have changed the kernel or the boot image |
+| `scripts/needs-kernel-build-ci.sh` | Publishes that decision where the setup config can read it |
 | `arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts` | Device tree |
 | `arch/arm64/configs/beyond0lte-android.fragment` | Configuration fragment |
 | `scripts/build-test-initramfs.sh` | Test initramfs builder (bring-up `/init`) |
@@ -217,7 +241,8 @@ The rollback is the handset's own boot image, hash-pinned in
 | `device-data/` | The device harvest: command line, memory map, kernel log, device tree, probes |
 | `docs/bringup.md` | Flash procedure, expected boot markers, evidence readback, the hand-off, rollback |
 | `docs/history/` | The first attempt: what failed, why, and the patches that went with it |
-| `spec-card.html` | One-page device and project summary |
+| `spec-card.html` | One-page device and project summary (`spec-card.png` is its render) |
+| `ci-gates-card.html` | One-page description of the CI gates (`ci-gates-card.png` is its render) |
 | `assets/icon.svg` | Project icon |
 
 ## Attribution

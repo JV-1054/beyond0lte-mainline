@@ -66,7 +66,7 @@ chmod 0755 "$ROOT/bin/busybox"
 # Every applet is a link to it, never a copy: a host whose ln does not
 # really create links (MSYS without winsymlinks) would otherwise put a
 # 1.1 MB copy of busybox under every applet name.
-for applet in sh ash mount umount cat ls uname dmesg hostname lsmod insmod \
+for applet in sh ash mount umount mountpoint cat ls uname dmesg hostname lsmod insmod \
   modprobe depmod mdev mkdir sleep grep find sort head tail zcat gzip \
   cp rm ln poweroff reboot sync dd wc date tr setsid getty login stty \
   ps kill env id whoami groups tty more vi sed expr cut paste \
@@ -769,10 +769,139 @@ say "  block devices: $(ls /dev/sda* 2>/dev/null | tr '\n' ' ')"
 say "--- USB log ---"
 dmesg | grep -iE 'dwc3|xhci|usb|phy|max77705|typec|role|gadget' | tail -n 30
 
+# --- stage 1: hand the boot over to a ROM --------------------------------
+#
+# This is the point where the bring-up kernel stops being a bring-up.
+# Until now the phone has been proving it can run; from here it has to
+# run somebody's /init.
+#
+# What a first stage has to do is narrow. Android's /init runs as
+# stage 2 and expects /system, /vendor, /product, /odm and /system_ext to
+# be there already, mounted read-only, because its own fstab only knows
+# about /data and the rest of the read-write world. Their fstype is not
+# in the bootloader: vendor/etc/fstab lists erofs for some and ext4 for
+# others, and an image is free to swap them. Try both, in that order.
+#
+# If any of this fails the boot does not stop: it falls back to the
+# shell, and says why. A phone that reaches a root shell with the reason
+# on the console is worth more than a phone that panics on a missing
+# mount.
+ROM=""
+ROM_WHY=""
+
+rom_try_mount () {
+  local dev="$1" dir="$2" t
+  for t in erofs ext4 f2fs; do
+    mount -t "$t" -o ro "$dev" "$dir" 2>/dev/null || continue
+    echo "$t"
+    return 0
+  done
+  return 1
+}
+
+# The ROM is found by the one thing a bootable Android root cannot
+# boot without: /system/bin/init. Everything else is downstream of it.
+if [ ! -d /system ]; then
+  mkdir -p /system 2>/dev/null
+elif mountpoint -q /system 2>/dev/null; then
+  ROM_WHY="/system is already a mount"
+fi
+
+if [ -d /system ] && [ -z "$ROM_WHY" ]; then
+  # 1. A filesystem that was attached before we got here - a dm device
+  #    the bootloader composed, named after what it carries. Never
+  #    guess by number: dm-0 is the ROM's root here and dm-41 is /data,
+  #    and either would mount fine and be the wrong thing.
+  # 2. The GPT label the device tree publishes.
+  # 3. The partition the bootloader says it writes ROM installs to.
+  SYS_DEV=""
+  for d in /dev/block/dm-*; do
+    [ -b "$d" ] || continue
+    case "$(cat "/sys/block/$(basename "$d")/dm/name" 2>/dev/null)" in
+      system) SYS_DEV="$d"; break ;;
+    esac
+  done
+  for d in /dev/block/by-name/system /dev/disk/by-partlabel/system /dev/sda25; do
+    [ -n "$SYS_DEV" ] && break
+    [ -b "$d" ] || continue
+    SYS_DEV="$d"
+  done
+  if [ -z "$SYS_DEV" ]; then
+    ROM_WHY="no system partition to mount"
+  else
+    FSTYPE=$(rom_try_mount "$SYS_DEV" /system) || ROM_WHY="$SYS_DEV did not mount as erofs, ext4 or f2fs"
+  fi
+fi
+
+if [ -z "$ROM_WHY" ] && [ ! -x /system/bin/init ]; then
+  ROM_WHY="no /system/bin/init on $SYS_DEV ($FSTYPE)"
+  umount /system 2>/dev/null
+fi
+
+if [ -z "$ROM_WHY" ]; then
+  # /system/bin/init is a hard problem of its own: it is a dynamically
+  # linked ELF, it wants Android's bionic libs, and those live in the
+  # ROM's /system/lib64. The linker in this initramfs is busybox's, which
+  # has never heard of them. Do the two things that make it possible:
+  # put the ROM's linker at its recorded path, and mount the rest of the
+  # read-only world where stage 2 expects to find it.
+  for pair in "vendor:/vendor" "product:/product" "odm:/odm" "system_ext:/system_ext"; do
+    name=${pair%%:*}
+    dir=${pair##*:}
+    dev=""
+    # Same rule as /system: the dm name identifies the payload; the
+    # GPT label is the fallback; never a bare partition number, which
+    # is how a vendor mount silently becomes product.
+    for d in /dev/block/dm-*; do
+      [ -b "$d" ] || continue
+      case "$(cat "/sys/block/$(basename "$d")/dm/name" 2>/dev/null)" in
+        "$name") dev="$d"; break ;;
+      esac
+    done
+    for d in "/dev/block/by-name/$name" "/dev/disk/by-partlabel/$name"; do
+      [ -n "$dev" ] && break
+      [ -b "$d" ] && dev="$d"
+    done
+    [ -d "$dir" ] || mkdir -p "$dir" 2>/dev/null
+    if [ -n "$dev" ]; then
+      t=$(rom_try_mount "$dev" "$dir") || say "STAGE1: $name did not mount from $dev"
+    else
+      say "STAGE1: $name not found - stage 2 may mount it itself"
+    fi
+  done
+  # The dynamic linker is looked up at the path baked into the ELF, not
+  # through PATH, so it has to exist at that exact path.
+  if [ -e /system/bin/linker64 ] && [ ! -e /system/system/bin/linker64 ]; then
+    mkdir -p /system/system/bin 2>/dev/null
+    ln -sf /system/bin/linker64 /system/system/bin/linker64 2>/dev/null
+  fi
+  export ANDROID_ROOT=/system
+  export ANDROID_DATA=/data
+  say "STAGE1: $FSTYPE on $SYS_DEV carries /system/bin/init"
+  say "STAGE1: mounts: $(mount | grep -E ' /(system|vendor|product|odm|system_ext) ' | tr '\n' '|')"
+  say "STAGE1: exec /system/bin/init"
+  echo "MARKER: STAGE1_EXEC" > "$OUT" 2>/dev/null
+  sync
+  # exec, not fork: from here on this kernel has exactly one PID 1, and
+  # it is the ROM's. If it fails to start, the shell below is gone too,
+  # which is the honest outcome - a half-started Android is not a boot.
+  exec /system/bin/init
+  say "STAGE1: exec returned rc=$?"
+fi
+
+say "STAGE1: staying in the bring-up shell - $ROM_WHY"
+say "STAGE1: system=$(ls /system 2>/dev/null | tr '\n' ' ' | cut -c1-120)"
+echo "MARKER: STAGE1_SHELL: $ROM_WHY" > "$OUT" 2>/dev/null
+
 n=0
 while true; do
   n=$((n+1))
   echo "ALIVE $n" > /dev/kmsg 2>/dev/null
+  # Why we are still in the shell rather than inside a ROM, on every
+  # beat: it is the difference between "no ROM installed" and "a ROM is
+  # installed and stage 1 cannot reach it", and the two want different
+  # work.
+  echo "STAGE1: shell - $ROM_WHY" > "$OUT" 2>/dev/null
   # The reason, on every beat: the console keeps the last lines only,
   # so a one-off line at boot is gone by the time anybody looks.
   echo "HANDOFF: $HANDOFF ($HANDOFF_WHY)" > "$OUT" 2>/dev/null

@@ -7,7 +7,7 @@
   * { margin:0; padding:0; box-sizing:border-box; }
   body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; padding:24px; background:#0b0e14; }
   .card {
-    max-width:780px; margin:0 auto; border-radius:18px; overflow:hidden;
+    max-width:980px; margin:0 auto; border-radius:18px; overflow:hidden;
     background: linear-gradient(160deg, #11161f 0%, #0b0e14 55%, #0d1117 100%);
     border:1px solid #232a35; color:#e6edf3;
     box-shadow: 0 18px 50px rgba(0,0,0,.45);
@@ -85,12 +85,21 @@
           <svg width="40" height="40" viewBox="0 0 64 64" style="flex:none" aria-hidden="true"><polygon points="36,4 16,34 28,34 24,60 48,28 35,28" fill="#ff0000"/></svg>
           <div class="title">REDLINE <span class="accent">CI GATES</span></div>
         </div>
-        <div class="pill">3 JOBS · 1 PIPELINE</div>
+        <div class="pill">4 JOBS · 1 PIPELINE</div>
       </div>
       <div class="sub">Samsung Galaxy S10e · SM-G970F · beyond0lte · mainline Linux 7.2-rc2</div>
     </div>
 
     <div class="flow">
+      <div class="step">
+        <div class="stepcard">
+          <div class="stepno">GATE 0</div>
+          <div class="stepname">plan-build</div>
+          <div class="steptime"><span class="rc small">SMALL</span><span>1 vCPU · ~20 s</span></div>
+          <div class="stepq">Did <b>this commit</b> touch anything the kernel or the boot image is made of? Prose and card renders stop here.</div>
+        </div>
+      </div>
+      <div class="arrow"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"/></svg></div>
       <div class="step">
         <div class="stepcard">
           <div class="stepno">GATE 1</div>
@@ -114,9 +123,17 @@
           <div class="stepno">GATE 3</div>
           <div class="stepname">build-beyond0lte</div>
           <div class="steptime"><span class="rc large">LARGE</span><span>4 vCPU · ~24 min</span></div>
-          <div class="stepq">Kernel + uniLoader + <b>boot.img + AVB footer</b>. The one job that produces something flashable.</div>
+          <div class="stepq">Kernel + uniLoader + <b>boot.img + AVB footer</b>. The one job that produces something flashable. Runs only if gate 0 says yes.</div>
         </div>
       </div>
+    </div>
+
+    <div class="sect">
+      <div class="hd"><span class="k">Gate 0 — plan-build</span><span class="tag">SKIP THE EXPENSIVE ONE</span></div>
+      <div class="row"><div class="lbl">Skips</div><div class="val"><code>docs/</code> · <code>*.md</code> · <code>*.png</code> · <code>*.svg</code> · <code>.github/</code> — and nothing else</div></div>
+      <div class="row"><div class="lbl">Fails open</div><div class="val">no usable base commit, a failed diff, an unknown path all mean <b>build</b>. A lost build is cheaper than a boot image that does not match its sources</div></div>
+      <div class="row"><div class="lbl">Says why</div><div class="val">the check run <code>kernel-build-needed</code> names the file that made it answer yes, and CI prints the same line</div></div>
+      <div class="row"><div class="lbl">How</div><div class="val">a <code>setup: true</code> config decides, then continues the pipeline with <code>continue-config.yml</code> — a <code>when</code> condition cannot read an environment variable</div></div>
     </div>
 
     <div class="sect">
@@ -136,7 +153,7 @@
     </div>
 
     <div class="sect">
-      <div class="hd"><span class="k">Gate 2 — what the log must contain</span><span class="tag">8 REQUIRED</span></div>
+      <div class="hd"><span class="k">Gate 2 — what the log must contain</span><span class="tag">10 REQUIRED + 1 ABSENT</span></div>
       <div class="gate"><span class="mark pass">✓</span><span class="txt"><b>Linux version</b> <span class="n">— the kernel came up at all</span></span></div>
       <div class="gate"><span class="mark pass">✓</span><span class="txt"><b>ICDBG3: INIT ENTERED</b> <span class="n">— /init started</span></span></div>
       <div class="gate"><span class="mark pass">✓</span><span class="txt"><b>WDLOG: petting loop running</b> <span class="n">— the watchdog is fed, so no reset</span></span></div>
@@ -145,11 +162,13 @@
       <div class="gate"><span class="mark pass">✓</span><span class="txt"><b>ALIVE 1</b> <span class="n">— the heartbeat loop is running</span></span></div>
       <div class="gate"><span class="mark pass">✓</span><span class="txt"><b>USBGADGET:</b> <span class="n">— the gadget block ran and said what it found</span></span></div>
       <div class="gate"><span class="mark pass">✓</span><span class="txt"><b>MARKER: USBGADGET_READY</b> <span class="n">— the USB gadget stage completed</span></span></div>
-      <div class="gate"><span class="mark stop">✕</span><span class="txt">forbidden: <b>malformed archive</b> · <b>junk at the end</b> · <b>Kernel panic</b></span></div>
+      <div class="gate"><span class="mark pass">✓</span><span class="txt"><b>STAGE1:</b> <span class="n">— the hand-over to a ROM ran and said what it found</span></span></div>
+      <div class="gate"><span class="mark pass">✓</span><span class="txt"><b>MARKER: STAGE1_SHELL:</b> <span class="n">— no ROM in QEMU, so it must stay in the shell and give the reason</span></span></div>
+      <div class="gate"><span class="mark stop">✕</span><span class="txt">forbidden: <b>malformed archive</b> · <b>junk at the end</b> · <b>Kernel panic</b> · <b>STAGE1_EXEC</b> in QEMU</span></div>
     </div>
 
     <div class="sect">
-      <div class="hd"><span class="k">Gate 3 — build-beyond0lte</span><span class="tag">NEEDS 1 + 2</span></div>
+      <div class="hd"><span class="k">Gate 3 — build-beyond0lte</span><span class="tag">NEEDS 0 + 1 + 2</span></div>
       <div class="kv"><span class="name">Toolchain</span><span class="desc">Clang/LLVM 18 · Ubuntu 24.04 · <code>make -j$(nproc)</code></span></div>
       <div class="kv"><span class="name">Bootloader</span><span class="desc">uniLoader <b>b562da4</b>, patched for beyond0lte, embeds kernel + dtb + ramdisk</span></div>
       <div class="kv"><span class="name">boot.img</span><span class="desc">Android header, <b>command line in the header</b> (S-Boot overwrites the DT bootargs)</span></div>
@@ -164,13 +183,13 @@
       <div class="kv"><span class="name">Watch</span><span class="desc">serial / screen console for <b>ICDBG3</b>, <b>WDLOG</b>, <b>ALIVE n</b></span></div>
       <div class="kv"><span class="name">Collect</span><span class="desc"><b>REDLINE-LOG-V1</b> in the <code>dqmdbg</code> scratch partition, read back over adb</span></div>
       <div class="kv"><span class="name">Rollback</span><span class="desc"><code>adb pull</code>/<code>push</code> of the <b>boot</b> partition; no Odin needed once a rooted ROM is up</span></div>
-      <div class="kv"><span class="name">Not claimed</span><span class="desc">that a ROM boots — no <code>system</code> filesystem exists on the handset yet</span></div>
+      <div class="kv"><span class="name">Not claimed</span><span class="desc">that a ROM boots — stage 1 is written, nobody has watched it <b>exec</b> a real ROM's init</span></div>
     </div>
 
     <div class="warn">⚠ <b>xlarge (8 vCPU) is not in this project's plan</b> — CircleCI rejects the job with <code>resource-class-not-in-plan</code> before it starts. Large is the ceiling: 4 vCPU, 15 GB. A push to <b>main</b> also cancels a running probe-branch pipeline, so the two builds have to be sequenced, not run in parallel.</div>
 
     <div class="foot">
-      <span class="stat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#3fb950" stroke-width="2.4" stroke-linecap="round"><path d="M4 12l5 5L20 6"/></svg>Two cheap gates before the <b>expensive one</b></span>
+      <span class="stat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#3fb950" stroke-width="2.4" stroke-linecap="round"><path d="M4 12l5 5L20 6"/></svg>Three cheap gates before the <b>expensive one</b></span>
       <span class="stat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#58a6ff" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 21h16"/></svg>QEMU is a <b>logic gate</b>, not a device test</span>
       <span class="stat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#d29922" stroke-width="2.2" stroke-linecap="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Only the <b>handset</b> proves a boot</span>
     </div>

@@ -1,0 +1,449 @@
+version: 2.1
+
+# Continuation config: the actual work, continued from config.yml.
+#
+# Build the S10e (beyond0lte) mainline kernel, test the initramfs, and
+# package the uniLoader boot image. The repository IS the kernel tree
+# (based on Redminote11tech/exynos9820-mainline-android).
+#
+# Every push runs the two fast gates. The 24-minute kernel build runs
+# only when the commit can change the kernel or the boot image; that
+# decision is made before this file runs, by scripts/needs-kernel-build.sh
+# in config.yml, and arrives here as pipeline.parameters.run_kernel_build.
+# Prose and card renders do not get a 4-vCPU box for half an hour.
+jobs:
+  # Fast gate: config merge, assertions, and DTB compile.
+  # Catches Kconfig and DTS errors before the 20-minute kernel build.
+  validate:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: medium
+    steps:
+      - checkout
+      - run:
+          name: Install build dependencies
+          no_output_timeout: 15m
+          command: |
+            set -euo pipefail
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+              bc bison clang-18 flex libelf-dev libssl-dev lld-18 llvm-18 perl
+      - run:
+          name: Validate config merge and compile DTBs
+          no_output_timeout: 25m
+          command: |
+            set -euo pipefail
+
+            # Heartbeat: a silent step must never be a mystery. Every
+            # 15 s the log gets a timestamp even if make is wedged.
+            ( while sleep 15; do printf 'HB validate %s\n' "$(date -u +%H:%M:%S)"; done ) &
+            HB=$!
+            trap 'kill $HB 2>/dev/null || true' EXIT
+
+            echo "PHASE: defconfig"
+            make O="$PWD/out" ARCH=arm64 LLVM=-18 \
+              exynos9820-beyond2lte-android_defconfig
+            echo "PHASE: merge fragment"
+            scripts/kconfig/merge_config.sh -m -O "$PWD/out" \
+              "$PWD/out/.config" \
+              arch/arm64/configs/beyond0lte-android.fragment
+            echo "PHASE: olddefconfig"
+            make O="$PWD/out" ARCH=arm64 LLVM=-18 olddefconfig
+
+            # Config gate: shared with the build job so the two cannot
+            # drift. Every check prints PASS or FAIL and the digest is
+            # printed unconditionally.
+            echo "PHASE: config assertions"
+            scripts/check-s10e-config.sh out/.config
+
+            # DTB compile: catches every DTS syntax/semantic error here.
+            #
+            # 'make dtbs' is the canonical target: it builds every DTB in
+            # arch/arm64/boot/dts/exynos/Makefile (ours included) and
+            # writes them under $O. The single-file pattern rule
+            # ('make exynos9820-beyond0lte.dtb') recurses into the dts
+            # tree with a target path that does not match the exynos/
+            # subdirectory layout; it wedged this job for 25 minutes with
+            # no output at all. The heartbeat above now makes any future
+            # stall diagnosable instead of a mystery.
+            echo "PHASE: dtbs"
+            # Structural check first: a stray brace in the dts otherwise
+            # costs a full build cycle to find out about.
+            perl scripts/check-dts-structure.pl \
+              arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+            make O="$PWD/out" ARCH=arm64 LLVM=-18 -j"$(nproc)" dtbs
+            echo "PHASE: dtb assertions"
+            test -s out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+            grep -aFq 'beyond0lte' out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+            grep -aFq 'pause_on_oops=1' out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+            grep -aFq 'loglevel=7' out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+            # Framebuffer geometry must match what uniLoader programs
+            # into the DECON (1080 wide, 2280 tall). A landscape
+            # declaration scrambles the picture: the kernel walks the
+            # buffer with the wrong stride.
+            grep -Fq 'width = <1080>;' \
+              arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+            grep -Fq 'height = <2280>;' \
+              arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+            grep -Fq 'stride = <(1080 * 4)>;' \
+              arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+            # The root of this tree declares #address-cells = <2> and
+            # #size-cells = <1>, so every reg entry is three cells. A
+            # four-cell entry makes the kernel read the size as zero:
+            # the phone comes up with no memory at all, and no log to
+            # say why.
+            grep -Fq 'reg = <0x0 0x80000000 0x3ab00000>' \
+              arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+            grep -Fq 'reg = <0x9 0x7e000000 0x2000000>' \
+              arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+            grep -Fq 'reg = <0x8 0x80000000 0xad00000>' \
+              arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
+            # The reboot helper has to build for aarch64 here, not on the
+            # flash host: a broken helper would only show up on the
+            # handset, where it cannot be fixed.
+            export PATH="/usr/lib/llvm-18/bin:$PATH"
+            /usr/lib/llvm-18/bin/clang --target=aarch64-linux-gnu \
+              -nostdlib -static -O2 -fuse-ld=lld \
+              -o /tmp/reboot-cmd scripts/reboot-cmd.c
+            test -s /tmp/reboot-cmd
+            file /tmp/reboot-cmd | grep -Fq 'ARM aarch64'
+
+            mkdir -p artifacts
+            cp out/.config artifacts/kernel.config
+            cp out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb \
+              artifacts/exynos9820-beyond0lte.dtb
+      - store_artifacts:
+          path: artifacts
+          destination: validate
+      - store_artifacts:
+          path: out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+          destination: validate
+
+  # Cheap gate (~seconds): does this commit need the kernel build at all?
+  # The answer is published on GitHub as a check run called
+  # "kernel-build-needed", from the classifier's opinion. It is read by
+  # the setup config, not by this one: CircleCI decides `when` at config
+  # compilation time, and a condition cannot read an environment
+  # variable, so the decision has to be made in the setup job.
+
+  test-initramfs-qemu:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: medium
+    steps:
+      - checkout
+      - run:
+          name: Boot the test initramfs in QEMU virt
+          no_output_timeout: 25m
+          command: |
+            set -euo pipefail
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+              cpio gzip qemu-system-arm curl file perl xz-utils
+
+            mkdir -p alpine-virt alpine-bb
+            # Alpine linux-virt: a small generic aarch64 kernel that
+            # boots on QEMU virt with everything built in. It ships as
+            # a zboot (EFI PE wrapper with a gzip payload), which QEMU
+            # 8.2 (Ubuntu noble) cannot load - extract the raw Image.
+            curl -fsSL --retry 3 -o alpine-virt/kernel.apk \
+              https://dl-cdn.alpinelinux.org/alpine/v3.22/main/aarch64/linux-virt-6.12.121-r0.apk
+            tar -xzf alpine-virt/kernel.apk -C alpine-virt boot/vmlinuz-virt
+            test -s alpine-virt/boot/vmlinuz-virt
+            echo "ZBOOT: extracting raw Image from zboot wrapper"
+            ZBOOT=alpine-virt/boot/vmlinuz-virt
+            test "$(head -c 8 "$ZBOOT" | tail -c 4)" = 'zimg'
+            PLOFF=$(perl -e 'open F,"<",$ARGV[0]; binmode F; read F,$h,16; print unpack("V",substr($h,8,4))' "$ZBOOT")
+            test "$PLOFF" -gt 0 -a "$PLOFF" -lt 1048576
+            dd if="$ZBOOT" of=zboot-payload.gz bs=1M iflag=skip_bytes,count_bytes \
+              skip="$PLOFF" count=$(( $(stat -c %s "$ZBOOT") - PLOFF )) status=none
+            gzip -dc zboot-payload.gz > qemu-Image 2>/dev/null || true
+            test -s qemu-Image
+            test "$(dd if=qemu-Image bs=1 skip=56 count=4 status=none)" = 'ARMd'
+            echo "ZBOOT: raw Image OK ($(stat -c %s qemu-Image) bytes)"
+            # Static aarch64 busybox (same source as the device build).
+            curl -fsSL --retry 3 -o alpine-bb/busybox.apk \
+              https://dl-cdn.alpinelinux.org/alpine/v3.22/main/aarch64/busybox-static-1.37.0-r21.apk
+            tar -xzf alpine-bb/busybox.apk -C alpine-bb bin/busybox.static
+            file alpine-bb/bin/busybox.static | grep -Fq 'ARM aarch64'
+            file alpine-bb/bin/busybox.static | grep -Fq 'statically linked'
+
+            # Stub inputs: the QEMU run validates the /init logic, not
+            # the firmware bytes (CI build job fetches the real patch).
+            printf '<AsicVersion=0x004775B0>\n' > stub-bbd.h
+            mkdir -p stub-modules/0.0-qemu
+
+            BUSYBOX_BIN="$PWD/alpine-bb/bin/busybox.static" \
+              scripts/build-test-initramfs.sh \
+              stub-modules stub-bbd.h qemu-initramfs.cpio.gz
+            test -s qemu-initramfs.cpio.gz
+
+            # Boot and require the full diagnostic choreography on serial.
+            # qemu must NOT touch stdio: CircleCI's stdio is not a real
+            # terminal and the -nographic stdio chardev hangs there with
+            # zero output. Serial goes straight to a file instead.
+            echo "BOOT: starting qemu (300 s budget)"
+            timeout 300 qemu-system-aarch64 \
+              -M virt -cpu cortex-a57 -m 1G \
+              -display none -monitor none -serial file:qemu-serial.log \
+              -kernel qemu-Image \
+              -initrd qemu-initramfs.cpio.gz \
+              -append 'console=ttyAMA0 loglevel=7 rdinit=/init' \
+              </dev/null > qemu-stderr.log 2>&1 || true
+            echo "BOOT: qemu exit, serial log size $(stat -c %s qemu-serial.log 2>/dev/null || echo MISSING), stderr:"
+            head -c 1000 qemu-stderr.log 2>/dev/null
+            test -s qemu-serial.log || { echo 'FAIL: qemu produced no serial output'; exit 1; }
+            echo "BOOT: full serial log:"
+            cat qemu-serial.log
+            mkdir -p artifacts
+            cp qemu-initramfs.cpio.gz qemu-serial.log artifacts/
+            fail=0
+            for pat in 'Linux version' 'ICDBG3: INIT ENTERED' \
+                       'WDLOG: petting loop running' 'WDLOG: missing' \
+                       'MARKER: INIT_COMPLETE' 'ALIVE 1' \
+                       'USBGADGET:' 'MARKER: USBGADGET_READY' \
+                       'STAGE1:'; do
+              if grep -aq "$pat" qemu-serial.log; then
+                echo "PASS: $pat"
+              else
+                echo "FAIL: $pat"
+                fail=1
+              fi
+            done
+            # Stage 1 has to make its decision, and there is no ROM in
+            # QEMU, so the decision must be "stay in the shell" and say
+            # why. The other marker, STAGE1_EXEC, is the handset's to
+            # produce; asserting it here would only assert the absence
+            # of a ROM.
+            if grep -aq 'MARKER: STAGE1_SHELL:' qemu-serial.log; then
+              echo "PASS: stage 1 decided"
+            else
+              echo "FAIL: stage 1 said nothing about why it stayed in the shell"
+              fail=1
+            fi
+            if grep -aq 'MARKER: STAGE1_EXEC' qemu-serial.log; then
+              echo "FAIL: stage 1 handed over to a ROM that is not there"
+              fail=1
+            fi
+            for bad in 'malformed archive' 'junk at the end' 'Kernel panic'; do
+              if grep -aq "$bad" qemu-serial.log; then
+                echo "FAIL: found forbidden pattern: $bad"
+                fail=1
+              else
+                echo "PASS: absent: $bad"
+              fi
+            done
+            exit $fail
+
+  build-beyond0lte:
+    machine:
+      image: ubuntu-2404:current
+    # xlarge (8 vCPU) is not in this project's plan: CircleCI rejects
+    # the job with "resource-class-not-in-plan" before it starts. Large
+    # is 4 vCPU and 15 GB, which the -j$(nproc) kernel build takes.
+    resource_class: large
+    environment:
+      UNILOADER_REPOSITORY: https://github.com/ivoszbg/uniLoader.git
+      UNILOADER_COMMIT: b562da46f625979f91ef2cd30242d90721d0d185
+      LINEAGE_KERNEL_REPOSITORY: https://github.com/LineageOS/android_kernel_samsung_exynos9820.git
+      LINEAGE_KERNEL_COMMIT: a412cfaf86b980ce35cae96a35f678c8ea551575
+    steps:
+      - checkout
+      - run:
+          name: Build S10e mainline kernel + boot image
+          no_output_timeout: 30m
+          command: |
+            set -euo pipefail
+
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+              bc bison build-essential ca-certificates clang-18 cpio curl file flex git kmod \
+              libelf-dev libncurses-dev libssl-dev lld-18 llvm-18 perl pkg-config \
+              python3 zstd
+
+            export KBUILD_BUILD_USER=mainline
+            export KBUILD_BUILD_HOST=beyond0lte
+            export KBUILD_BUILD_VERSION="${CIRCLE_BUILD_NUM:-1}"
+            export KBUILD_BUILD_TIMESTAMP="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+            export LOCALVERSION=
+
+            mkdir -p artifacts
+
+            # Proven base config (boots Android 16 on beyond2lte) merged
+            # with the S10e identity fragment.
+            make O="$PWD/out" ARCH=arm64 LLVM=-18 \
+              exynos9820-beyond2lte-android_defconfig
+            scripts/kconfig/merge_config.sh -m -O "$PWD/out" \
+              "$PWD/out/.config" \
+              arch/arm64/configs/beyond0lte-android.fragment
+            make O="$PWD/out" ARCH=arm64 LLVM=-18 olddefconfig
+
+            # The base config plus fragment must produce these. Shared
+            # with the validate job so the two cannot drift.
+            scripts/check-s10e-config.sh out/.config
+
+            # 'make kernelrelease' prints include/config/kernel.release as
+            # it was when make parsed the Makefile, so on a fresh tree it
+            # is the value from the base defconfig (beyond2lte). Force
+            # the regeneration, then read the file.
+            make -s O="$PWD/out" ARCH=arm64 LLVM=-18 \
+              include/config/kernel.release
+            KERNEL_RELEASE="$(cat "$PWD/out/include/config/kernel.release")"
+            printf 'Kernel release: %s\n' "$KERNEL_RELEASE"
+            case "$KERNEL_RELEASE" in
+              7.2.0-rc2-beyond0lte-mainline-s10e) ;;
+              *) printf 'Unexpected kernel release: %s\n' "$KERNEL_RELEASE" >&2; exit 1 ;;
+            esac
+
+            make O="$PWD/out" ARCH=arm64 LLVM=-18 -j"$(nproc)" Image dtbs modules
+
+            test -s out/arch/arm64/boot/Image
+            grep -aFq "Linux version $KERNEL_RELEASE" out/arch/arm64/boot/Image
+            test -s out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+            grep -aFq 'beyond0lte' out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+            grep -aFq 'pause_on_oops=1' out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+            grep -aFq 'loglevel=7' out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+            grep -aFq 's3c2410_wdt.tmr_atboot=0' out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb
+
+            cp out/arch/arm64/boot/Image artifacts/Image
+            cp out/arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dtb \
+              artifacts/exynos9820-beyond0lte.dtb
+            cp out/.config artifacts/kernel.config
+
+            make O="$PWD/out" ARCH=arm64 LLVM=-18 \
+              INSTALL_MOD_PATH="$PWD/artifacts/modules" modules_install
+            test -d "artifacts/modules/lib/modules/$KERNEL_RELEASE"
+
+            # Test initramfs: busybox + modules + BCM4775 sensor-hub firmware.
+            git init lineage-kernel
+            git -C lineage-kernel remote add origin "$LINEAGE_KERNEL_REPOSITORY"
+            git -C lineage-kernel fetch --depth=1 origin "$LINEAGE_KERNEL_COMMIT"
+            git -C lineage-kernel checkout --detach FETCH_HEAD
+            test "$(git -C lineage-kernel rev-parse HEAD)" = "$LINEAGE_KERNEL_COMMIT"
+            git -C lineage-kernel show HEAD:drivers/sensorhub/brcm/bbdpl/p_os/bbd_patch_file_beyond.h \
+              > artifacts/bcm4775-shub.patch
+            grep -Fq '<AsicVersion=0x004775B0>' artifacts/bcm4775-shub.patch
+            mkdir -p busybox-arm64
+            BUSYBOX_DEB="busybox-static_1.37.0-7ubuntu1.2_arm64.deb"
+            curl -fsSL --retry 3 -o "busybox-arm64/$BUSYBOX_DEB" \
+              "https://ports.ubuntu.com/ubuntu-ports/pool/main/b/busybox/$BUSYBOX_DEB"
+            dpkg-deb -x "busybox-arm64/$BUSYBOX_DEB" busybox-arm64/root
+            BUSYBOX_BIN="$(find busybox-arm64/root -type f -name busybox | head -n 1)"
+            test -n "$BUSYBOX_BIN"
+            file "$BUSYBOX_BIN" | grep -Fq 'ARM aarch64'
+            file "$BUSYBOX_BIN" | grep -Fq 'statically linked'
+            # The reboot helper: a static aarch64 binary that can pass a
+            # command string to the reboot syscall. BusyBox cannot, and
+            # the Exynos bootloader only takes the download-mode decision
+            # from a reboot that carries one.
+            export PATH="/usr/lib/llvm-18/bin:$PATH"
+            /usr/lib/llvm-18/bin/clang --target=aarch64-linux-gnu \
+              -nostdlib -static -O2 -fuse-ld=lld \
+              -o artifacts/reboot-cmd scripts/reboot-cmd.c
+            test -s artifacts/reboot-cmd
+            file artifacts/reboot-cmd | grep -Fq 'ARM aarch64'
+
+            BUSYBOX_BIN="$PWD/$BUSYBOX_BIN" \
+              scripts/build-test-initramfs.sh \
+              "artifacts/modules/lib/modules/$KERNEL_RELEASE" \
+              artifacts/bcm4775-shub.patch \
+              artifacts/beyond0lte-test-initramfs.cpio.gz \
+              artifacts/reboot-cmd
+            test -s artifacts/beyond0lte-test-initramfs.cpio.gz
+            mkdir -p init-check
+            (cd init-check && zcat ../artifacts/beyond0lte-test-initramfs.cpio.gz | cpio -idm --quiet 2>/dev/null)
+            grep -Fq 'ICDBG3: INIT ENTERED' init-check/init
+            grep -Fq 'WDLOG: petting' init-check/init
+            grep -Fq 'PET $p' init-check/init
+            # stdout goes to the raw console; kmsg carries the markers and
+            # the heartbeat. Both channels must be wired before the first
+            # output, or the whole checklist is lost (proven in QEMU).
+            grep -Fq 'exec 1>/dev/console 2>/dev/console' init-check/init
+            grep -Fq 'OUT=/dev/kmsg' init-check/init
+            grep -Fq 'OUT=/dev/console' init-check/init
+            # devtmpfs must be mounted before /dev/kmsg is written to.
+            test "$(grep -n 'mount -t devtmpfs devtmpfs /dev' init-check/init | head -1 | cut -d: -f1)" -lt "$(grep -n 'ICDBG3' init-check/init | head -1 | cut -d: -f1)"
+            test "$(grep -n 'mount -t proc proc /proc' init-check/init | cut -d: -f1)" -lt "$(grep -n 'proc/sys/kernel/printk' init-check/init | head -1 | cut -d: -f1)"
+
+            # Boot image: uniLoader payload (Image + DTB + initramfs).
+            git init uniloader-src
+            git -C uniloader-src remote add origin "$UNILOADER_REPOSITORY"
+            git -C uniloader-src fetch --depth=1 origin "$UNILOADER_COMMIT"
+            git -C uniloader-src checkout --detach FETCH_HEAD
+            test "$(git -C uniloader-src rev-parse HEAD)" = "$UNILOADER_COMMIT"
+            git -C uniloader-src apply "$PWD/.circleci/uniloader-beyond0lte.patch"
+            test -s uniloader-src/configs/beyond0lte_defconfig
+            cp artifacts/Image uniloader-src/blob/Image
+            cp artifacts/exynos9820-beyond0lte.dtb uniloader-src/blob/dtb
+            cp artifacts/beyond0lte-test-initramfs.cpio.gz uniloader-src/blob/ramdisk
+            make -C uniloader-src ARCH=aarch64 LLVM=/usr/lib/llvm-18/bin/ beyond0lte_defconfig
+            make -C uniloader-src ARCH=aarch64 LLVM=/usr/lib/llvm-18/bin/ -j"$(nproc)"
+            test -s uniloader-src/uniLoader
+            python3 scripts/package-boot-img.py \
+              uniloader-src/uniLoader \
+              artifacts/beyond0lte-test-initramfs.cpio.gz \
+              artifacts/boot.img
+            test -s artifacts/boot.img
+
+            # AVB: the bootloader on this phone knows AVB and the stock
+            # boot image carries a footer, so ours carries one too. The
+            # script is avbtool's add_hash_footer, byte for byte, so the
+            # flashing host needs no Python toolchain to make it.
+            perl scripts/package-avb.pl \
+              --image artifacts/boot.img \
+              --out artifacts/boot-media.img \
+              --partition-size 57671680
+            mv artifacts/boot-media.img artifacts/boot.img
+            perl scripts/verify-avb.pl artifacts/boot.img
+
+            # The archive Odin takes: one member, boot.img. The device
+            # tree and the initramfs live inside that image, so a flash
+            # touches no other partition.
+            perl scripts/package-odin.pl \
+              --out artifacts/redline-flash.tar artifacts/boot.img
+
+            # Host-side S-Boot/uniLoader simulator before anything flashes.
+            perl scripts/verify-boot-img.pl artifacts/boot.img --artifacts artifacts
+
+            # Drop the huge modules tree from artifact upload; ship the
+            # tarball instead.
+            tar -cJf artifacts/modules.tar.xz -C artifacts modules
+            rm -rf artifacts/modules
+
+            cd artifacts
+            sha256sum Image exynos9820-beyond0lte.dtb boot.img \
+              beyond0lte-test-initramfs.cpio.gz kernel.config modules.tar.xz \
+              redline-flash.tar \
+              > SHA256SUMS
+            cd ..
+            {
+              printf 'Kernel identity: mainline S10e (beyond0lte)\n'
+              printf 'Kernel release: %s\n' "$KERNEL_RELEASE"
+              printf 'Kernel build identity: mainline@beyond0lte #%s\n' "${CIRCLE_BUILD_NUM:-1}"
+              printf 'Kernel build timestamp: %s\n' "$KBUILD_BUILD_TIMESTAMP"
+              printf 'CircleCI build number: %s\n' "${CIRCLE_BUILD_NUM:-unknown}"
+              printf 'CI repository commit: %s\n' "${CIRCLE_SHA1:-unknown}"
+              printf 'Device: Samsung Galaxy S10e (SM-G970F, beyond0lte)\n'
+              printf 'Base: Redminote11tech/exynos9820-mainline-android\n'
+              printf 'Root integration: KSU Next (in-tree drivers/kernelsu)\n'
+              printf 'Display: simple-framebuffer handover (panel driver later)\n'
+              printf 'Bootloader payload: uniLoader %s + .circleci/uniloader-beyond0lte.patch\n' "$UNILOADER_COMMIT"
+              printf 'Compiler: %s\n' "$(clang-18 --version | sed -n '1p')"
+            } > artifacts/BUILD-INFO.txt
+
+      - store_artifacts:
+          path: artifacts
+          destination: build
+
+workflows:
+  build:
+    # The answer from the setup config, passed to this file through the
+    # continuation orb: "1" builds the kernel and boot image, "0" runs
+    # only the fast gates. Values are strings so that a missing or
+    # malformed answer cannot be read as anything but "build".
+    when: << pipeline.parameters.run_kernel_build >> == "1"
+    jobs:
+      - validate
+      - test-initramfs-qemu
+      - build-beyond0lte:
+          requires: [validate, test-initramfs-qemu]

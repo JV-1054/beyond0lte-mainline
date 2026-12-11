@@ -451,9 +451,52 @@ The kernel side is ready for whatever is there:
 | dm-linear for super, dm-verity | `BLK_DEV_DM`, `DM_VERITY` |
 | fscrypt, inlinecrypt | `FS_ENCRYPTION`, `CRYPTO_XTS` |
 
-What is missing is userspace. The test initramfs mounts `/proc`, `/sys`,
-the gadget and a shell, then loops `ALIVE` forever: it never hands over
-to a ROM. Two more things stand in the way of a daily-driver boot:
+What used to be missing was a hand-over. The test initramfs mounted
+`/proc`, `/sys`, the gadget and a shell, then looped `ALIVE` forever. It
+now has a stage 1:
+
+### The stage-1 hand-over
+
+After the USB summary, before the heartbeat, the init looks for a ROM.
+The test is `/system/bin/init` — a bootable Android root cannot boot
+without it, and everything else is downstream of it.
+
+The search order is the part that matters, because the naive version is
+dangerous. `dm-0` on this handset is the ROM's own root and `dm-41` is
+`/data`; both mount perfectly and one of them is `/data`. So a device is
+never chosen by number:
+
+1. a `dm-*` device whose `dm/name` is `system` — the bootloader's own
+   label for what it composed, which is how a ROM usually arrives;
+2. `/dev/block/by-name/system`, then `/dev/disk/by-partlabel/system`;
+3. `/dev/sda25`, the partition the bootloader admits it writes to.
+
+Then the filesystem type: `erofs`, `ext4` and `f2fs`, in that order,
+because `vendor/etc/fstab*` lists more than one of them for the same
+partition and an image may swap them.
+
+If it mounts and `/system/bin/init` is executable, stage 1 mounts
+`vendor`, `product`, `odm` and `system_ext` at the paths stage 2 expects,
+puts the ROM's dynamic linker where the ELF's recorded path looks for it,
+and `exec`s it. `exec`, not fork: from that moment the kernel has one
+PID 1 and it is the ROM's.
+
+If anything is wrong it stays in the shell and says why, on the console
+and on every heartbeat:
+
+| Marker | Meaning |
+| --- | --- |
+| `MARKER: STAGE1_EXEC` | stage 1 found a ROM and handed the boot to it |
+| `MARKER: STAGE1_SHELL: <why>` | it did not, and this is the reason |
+
+The reason is the useful half. "no system partition to mount" and
+`/dev/block/dm-3 did not mount as erofs, ext4 or f2fs` are different
+jobs — the first means no ROM is installed, the second means one is and
+stage 1 cannot reach it. QEMU has no ROM, so the CI gate asserts the
+shell marker and the *absence* of the exec marker.
+
+For the record, two things stand in the way of a daily-driver boot even
+when stage 1 hands over:
 
 - **`/data` is file-based encrypted** (`ro.crypto.type=file`). The keys
   are unwrapped by Android's `init` from `/metadata`, so a BusyBox init
