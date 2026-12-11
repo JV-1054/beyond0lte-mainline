@@ -1,26 +1,31 @@
 version: 2.1
 
-# Setup config. This file does one thing and then hands over.
+# Setup config. One job, one workflow, one hand-over.
 #
 # CircleCI decides a workflow's `when` at config compilation time, and its
-# docs are explicit that a condition cannot read an environment variable,
-# so the decision cannot be made by a `when`. It has to be made before the
-# continuation config is compiled. That is what this file is for:
+# docs are explicit that a condition cannot read an environment variable, so
+# the decision cannot be made by a `when`. It has to be made before the
+# continuation config is compiled, which is what this file is for.
 #
-#   plan-build   asks scripts/needs-kernel-build.sh whether THIS commit
-#                touched anything the kernel or the boot image is made of,
-#                and persists the answer as /tmp/params.json
-#   continue     attaches that workspace and hands the file straight to
-#                continuation/continue, which reads the parameters from it
+# Everything happens in plan-build: it checks out, asks
+# scripts/needs-kernel-build.sh whether THIS commit touched anything the
+# kernel or the boot image is made of, writes the answer to params.json, and
+# hands that file straight to continuation/continue. The documented way to
+# do this is one job, not a producer and a consumer - `parameters` accepts a
+# JSON object or the path to a file containing one.
 #
-# The answer travels in a workspace, not through GitHub. An earlier version
-# of this posted a check run with the GitHub API and had `continue` query it
-# back. That needed a GITHUB_TOKEN this project does not have, so the check
-# run was never posted; `continue` then queried, found nothing, retried and
-# fell through to its "build" default - every commit, silently, which read
-# exactly like the classifier deciding to build. A credential is not needed
-# to answer a question one job can answer and the next job can read, and
-# adding one is adding something that can expire, be revoked or be missing.
+# It was two jobs once, and the answer had to cross between them. It was
+# first posted as a GitHub check run and queried back, which needed a
+# GITHUB_TOKEN this project does not have: the check run was never posted,
+# the read side queried, found nothing, retried, and fell through to its
+# "build" default on every commit, silently. Then it was a workspace, which
+# needed the workspace to survive from a setup workflow into its
+# continuation. One job needs neither, and there is no longer a boundary for
+# the answer to fail to cross.
+#
+# Two constraints from the docs that this file has to keep honouring:
+#   - a setup configuration must allow only ONE workflow per pipeline
+#   - a pipeline can only be continued once
 #
 # The classifier fails open - no usable base commit, a failed diff, an
 # unknown path all mean "build" - because losing a build is cheap next to
@@ -35,10 +40,10 @@ orbs:
   continuation: circleci/continuation@1.1.0
 
 jobs:
-  # Both jobs run in the project's default machine class. `small` is not
-  # available for the machine executor on this plan - CircleCI rejects
-  # the job with resource-class-not-in-plan before it starts, which is a
-  # confusing way to find out the setup config is fine.
+  # The project's default machine class. `small` is not available for the
+  # machine executor on this plan - CircleCI rejects the job with
+  # resource-class-not-in-plan before it starts, which is a confusing way
+  # to find out the setup config is fine.
   plan-build:
     machine:
       image: ubuntu-2404:current
@@ -51,30 +56,10 @@ jobs:
             decision=$(sh scripts/needs-kernel-build.sh HEAD^ HEAD)
             printf '%s\n' "$decision"
             # Only an explicit "0" skips. Everything else - a crash, a typo,
-            # an empty answer - builds. params.json is the whole hand-off.
+            # an empty answer - builds.
             run=1
             case "$decision" in *RUN_KERNEL_BUILD=0*) run=0 ;; esac
             printf '{"run-kernel-build":"%s"}\n' "$run" > /tmp/params.json
-            cat /tmp/params.json
-      - persist_to_workspace:
-          root: /tmp
-          paths:
-            - params.json
-
-  continue:
-    machine:
-      image: ubuntu-2404:current
-    steps:
-      # The one file plan-build wrote. If this step cannot find it the job
-      # fails loudly, which is the point: a silent "build" is what hid the
-      # bug this replaced.
-      - attach_workspace:
-          at: /tmp
-      - run:
-          name: Show the decision being handed over
-          command: |
-            set -uo pipefail
-            test -s /tmp/params.json || { echo "no /tmp/params.json from plan-build" >&2; exit 1; }
             cat /tmp/params.json
       - continuation/continue:
           configuration_path: .circleci/continue-config.yml
@@ -84,5 +69,3 @@ workflows:
   plan:
     jobs:
       - plan-build
-      - continue:
-          requires: [plan-build]

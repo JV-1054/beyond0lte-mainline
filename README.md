@@ -138,16 +138,20 @@ anything it is built from.
    and `docs/` do not, so those pushes end here in about twenty seconds.
    It fails open — no usable base, a failed diff, an unrecognised path all
    mean *build* — and it names the file that made it answer yes. The answer
-   is written to `/tmp/params.json`, persisted as a workspace, and reaches
-   the continuation as `pipeline.parameters.run-kernel-build`. Nothing but
-   that one file crosses the boundary: no credential, no third party.
+   is written to `params.json` and handed straight to the continuation as
+   `pipeline.parameters.run-kernel-build`, in the same job. That is the
+   documented shape: `parameters` accepts a path to a JSON file.
 
-   It used to be posted as a GitHub check run and read back by the next
-   job. That needed a `GITHUB_TOKEN` the project does not have, so the
-   check run was never posted and the read side fell through to "build"
-   every single time, which looked exactly like the classifier deciding
-   to build. Skipping a docs push is this section's whole purpose, so it
-   is worth knowing how it is carried.
+   Two earlier versions of this hand-over did not work, and both failed
+   *quietly*, which is why they are recorded here. The answer was first
+   posted as a GitHub check run and read back by a second job — which
+   needs a `GITHUB_TOKEN` this project does not have, so nothing was
+   posted and the reader fell through to "build" on every commit. Then it
+   was carried in a workspace between the two jobs, where it has no reason
+   to cross anything at all. One job needs neither a credential nor a
+   workspace, so there is no longer a boundary for the answer to fail to
+   cross. If this ever stops skipping, check that `plan-build` reached
+   `continuation/continue` before suspecting the classifier.
 
 1. **`validate`** — merge the base config with the S10e fragment and assert
    every required option, each check printing PASS/FAIL and any offender
