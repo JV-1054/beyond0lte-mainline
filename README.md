@@ -62,10 +62,15 @@ What that leaves is not a kernel problem: see
 [`docs/bringup.md` §8](docs/bringup.md). The init now has a stage 1: it
 finds `/system/bin/init` on a ROM's `system`, mounts the read-only
 partitions around it and `exec`s it, or stays in the shell and says why
-on every heartbeat. What has not happened is watching that succeed on a
-real ROM — and the bootloader mounts its ROM installs at a partition no
-installed ROM is running from, which is worth one read before anything
-is flashed.
+on every heartbeat.
+
+Stage 1 could not have been reached at all until recently: the kernel was
+never told where a root was. S-Boot builds the command line from the boot
+image header, uniLoader does not fill that header in, and neither the
+header nor the device tree named a `root=`, so nothing was mounted and the
+kernel never ran the initramfs's `/init`. Both now say
+`root=/dev/sda25 rootwait`. That is the change the next flash tests, and
+whether it hands over is still unproven.
 
 ## Overview
 
