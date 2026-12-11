@@ -880,6 +880,24 @@ if [ -z "$ROM_WHY" ]; then
   if [ -n "$INTERP" ] && [ ! -e "$INTERP" ]; then
     say "STAGE1: $INTERP (the interpreter /system/bin/init asks for) is missing"
   fi
+  # S-Boot leaves /dev/block/bootdevice -> the UFS host behind; we do not.
+  # Android's first-stage mount resolves partitions through it, and a
+  # stage-2 that inherits our namespace will look for it too. Recreate it
+  # from ro.boot.boot_devices when it is absent - one symlink, and the
+  # absence is silent otherwise.
+  if [ ! -e /dev/block/bootdevice ]; then
+    BOOTDEV=$(sed -n 's/.*androidboot\.boot_devices=\([^ ]*\).*/\1/p' /proc/cmdline 2>/dev/null | head -n 1)
+    # Short form (13d60000.ufs) or device-tree path
+    # (soc@0/13d60000.ufs): take the last component that names an host.
+    BOOTDEV=${BOOTDEV##*/}
+    if [ -n "$BOOTDEV" ] && [ -d "/dev/block/platform/$BOOTDEV" ]; then
+      mkdir -p /dev/block 2>/dev/null
+      ln -sfn "platform/$BOOTDEV" /dev/block/bootdevice 2>/dev/null \
+        && say "STAGE1: /dev/block/bootdevice -> platform/$BOOTDEV"
+    else
+      say "STAGE1: no /dev/block/bootdevice (boot_devices=${BOOTDEV:-unset})"
+    fi
+  fi
   export ANDROID_ROOT=/system
   export ANDROID_DATA=/data
   say "STAGE1: $FSTYPE on $SYS_DEV carries /system/bin/init"

@@ -54,16 +54,20 @@
 		 * after the fs drivers are built in, so the root is usually
 		 * not there on the first probe.
 		 *
-		 * Known gap, deliberately not papered over: the androidboot.*
-		 * keys here are the ones S-Boot's cmdline used, but init does
-		 * not read the cmdline - it reads properties, and only imports
+		 * Known gap, measured on the running ROM rather than assumed:
+		 * init does not read this cmdline for properties - it imports
 		 * them from /system/etc/prop.default, which this ROM does not
-		 * have. So androidboot.boot_devices= does not become
-		 * ro.boot.boot_devices= (S-Boot writes the short form,
-		 * 13d60000.ufs, which is what first-stage mount needs), and
-		 * ro.hardware stays empty, which makes
-		 * `import /init.${ro.hardware}.rc` a no-op. Fixing that means
-		 * writing the properties, not the cmdline. */
+		 * have - so androidboot.* here buys only what the kernel and
+		 * fs_mgr read straight from /proc/cmdline. In particular
+		 *
+		 *   androidboot.boot_devices=soc@0/13d60000.ufs
+		 *
+		 * does not reach ro.boot.boot_devices, which wants the short
+		 * form S-Boot writes (13d60000.ufs) and which first-stage
+		 * mount resolves through /dev/block/bootdevice/by-name - a
+		 * symlink that exists under S-Boot and not under us. Stage 1
+		 * does not need it, because it enumerates by-name and the dm
+		 * devices directly; first-stage mount does. */
 		bootargs = "console=tty0 loglevel=7 printk.devkmsg=on androidboot.hardware=exynos9820 androidboot.super_partition=system androidboot.boot_devices=soc@0/13d60000.ufs androidboot.verifiedbootstate=orange androidboot.selinux=permissive androidboot.serialno=beyond0lte001 firmware_class.path=/vendor/firmware brcmfmac.roamoff=1 brcmfmac.host_wake=gpa0:7 pcie_aspm=off exynos9820_sleep.mode=3 pd_ignore_unused clk_ignore_unused pause_on_oops=1 s3c2410_wdt.tmr_atboot=0 handoff=download root=/dev/sda25 rootwait ro init=/init";
 
 		framebuffer0: framebuffer@ca000000 {
