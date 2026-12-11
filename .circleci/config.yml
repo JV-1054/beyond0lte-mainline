@@ -28,10 +28,13 @@ orbs:
   continuation: circleci/continuation@1.1.0
 
 jobs:
+  # Both jobs run in the project's default machine class. `small` is not
+  # available for the machine executor on this plan - CircleCI rejects
+  # the job with resource-class-not-in-plan before it starts, which is a
+  # confusing way to find out the setup config is fine.
   plan-build:
     machine:
       image: ubuntu-2404:current
-    resource_class: small
     steps:
       - checkout
       - run:
@@ -49,7 +52,6 @@ jobs:
   continue:
     machine:
       image: ubuntu-2404:current
-    resource_class: small
     steps:
       - checkout
       - run:
