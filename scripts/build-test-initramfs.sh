@@ -242,6 +242,19 @@ for drv in /sys/bus/i2c/drivers/max77705-usbc \
   say "  driver $(basename "$drv"): $(ls "$drv" 2>/dev/null | tr '\n' ' ')"
 done
 
+# The Type-C port decides what the USB controller does, and a port that
+# sources VBUS is a host until a role swap says otherwise. The gadget
+# wants a device, so say so. The role before and after is in the log.
+for r in /sys/class/usb_role_switch/*; do
+  [ -e "$r" ] || continue
+  say "  role_switch $(basename "$r") role=$(cat "$r/role" 2>/dev/null)"
+  if echo device > "$r/role" 2>/dev/null; then
+    say "  role_switch $(basename "$r") forced to $(cat "$r/role" 2>/dev/null)"
+  else
+    say "  role_switch $(basename "$r") refused to change role"
+  fi
+done
+
 # The tty nodes appear once the function is created and the device node
 # is picked up by devtmpfs.
 i=0

@@ -1330,6 +1330,7 @@ static void max77705_usbc_update_cc(struct max77705_usbc *u, u8 cc_status0)
 static void max77705_usbc_update_data_role(struct max77705_usbc *u)
 {
 	unsigned int pd_status1;
+	enum typec_data_role role;
 
 	if (u->ccstat != MAX77705_CC_SINK && u->ccstat != MAX77705_CC_SOURCE)
 		return;
@@ -1337,8 +1338,17 @@ static void max77705_usbc_update_data_role(struct max77705_usbc *u)
 	if (regmap_read(u->regmap, MAX77705_PD_STATUS1, &pd_status1))
 		return;
 
-	max77705_usbc_set_data_role(u, (pd_status1 & MAX77705_PD_DATAROLE_DFP) ?
-				    TYPEC_HOST : TYPEC_DEVICE);
+	role = (pd_status1 & MAX77705_PD_DATAROLE_DFP) ? TYPEC_HOST : TYPEC_DEVICE;
+
+	/*
+	 * The firmware owns the data role: it runs the DR swap itself and
+	 * reports the outcome in PD_DATAROLE. Repeating the role it already
+	 * reports would send the MUIC command again for nothing.
+	 */
+	if (role == u->data_role)
+		return;
+
+	max77705_usbc_set_data_role(u, role);
 }
 
 /* Sink PD */
@@ -1792,8 +1802,19 @@ static void max77705_usbc_handle_ev(struct max77705_usbc *u,
 
 	max77705_usbc_update_cc(u, cc_status0);
 
-	if (ev->pd & MAX77705_PD_DATAROLE)
-		max77705_usbc_update_data_role(u);
+	/*
+	 * The data role is the firmware's to report, and the only thing
+	 * that announces a change is a PD interrupt. A boot that finds the
+	 * partner already attached gets no such interrupt: the attach
+	 * happened before this driver was listening. The role the attach
+	 * handler picked then stands - host for a source attach, which is
+	 * what a phone that sources VBUS is - and the USB controller sits
+	 * in host mode with a gadget bound to it that never answers the
+	 * host. The firmware already knows better: it ran the role swap in
+	 * the session before, and PD_DATAROLE still says so. Read its
+	 * answer on every resync, not only when it changes.
+	 */
+	max77705_usbc_update_data_role(u);
 
 	if (ev->pd & MAX77705_PD_PDMSG)
 		max77705_usbc_pdmsg(u, ev->pdmsg);
