@@ -132,8 +132,8 @@
       <div class="hd"><span class="k">Gate 0 — plan-build</span><span class="tag">SKIP THE EXPENSIVE ONE</span></div>
       <div class="row"><div class="lbl">Skips</div><div class="val"><code>docs/</code> · <code>*.md</code> · <code>*.png</code> · <code>*.svg</code> · <code>.github/</code> — and nothing else</div></div>
       <div class="row"><div class="lbl">Fails open</div><div class="val">no usable base commit, a failed diff, an unknown path all mean <b>build</b>. A lost build is cheaper than a boot image that does not match its sources</div></div>
-      <div class="row"><div class="lbl">Says why</div><div class="val">the check run <code>kernel-build-needed</code> names the file that made it answer yes, and CI prints the same line</div></div>
-      <div class="row"><div class="lbl">How</div><div class="val">a <code>setup: true</code> config decides, then continues the pipeline with <code>continue-config.yml</code> — a <code>when</code> condition cannot read an environment variable</div></div>
+      <div class="row"><div class="lbl">Says why</div><div class="val">the script names the file that made it answer yes, and CI prints that line</div></div>
+      <div class="row"><div class="lbl">How</div><div class="val">a <code>setup: true</code> config decides and then continues the pipeline with <code>continue-config.yml</code>, in <b>one job</b> — a <code>when</code> condition cannot read an environment variable, and an answer that has to cross between two jobs finds a way to fail quietly</div></div>
     </div>
 
     <div class="sect">
