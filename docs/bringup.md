@@ -442,31 +442,32 @@ the kernel. Read off a live handset (LineageOS 23, Android 16):
 
 | Partition | `by-name` target | Content |
 | --- | --- | --- |
-| `sda25` | `system` | the bootloader mounts its ROM installs here — `root=PARTUUID=…-system` |
-| `sda26` | `vendor` | `ext4`, `LABEL="vendor"`, mounted |
+| `sda25` | `system` | the **super container**: LP metadata at byte 12288, slices from sector 2048 |
+| `sda26` | `vendor` | `ext4`, `LABEL="vendor"`, mounted — and an erofs slice inside the container |
 | `sda27` | `product` | `ext4`, `LABEL="product"`, mounted |
 | `sda29` | `omr` | `ext4`, mounted at `/metadata` |
-| — | `super` | **does not exist**; `lpdump` fails, so no dynamic partitions |
+| — | `super` | **no such link exists**; the container is reached as `sda25` |
 
-That booting ROM's root is `/dev/block/dm-0`, and `/system` is just a
-directory on it: `dm-0` has 2,234,896 sectors against `sda25`'s
-11,673,600, so it is not mapping the whole system partition. Which part
-of it `dm-0` is composed of is not established — the device-tree by-name
-links are broken and `/sys/block/dm-*/dm/table` is not exposed.
+There is no separate `system` block device. `sda25` is a super container
+whose LP metadata describes five logical partitions, and `system` is the
+first of them at sector 2048. This was established by reading the
+metadata with our own kernel (magic `1095520304` at byte 12288, version
+10, five partitions of 52 bytes, five extents of 24), not by guessing at
+byte offsets.
 
-That makes the state of `/system` at the packed-metadata level unknown,
-which matters, because recovery flashes to **`sda25`**. It is not the
-partition the installed ROM is running from. Either the ROM is running
-from an overlay whose lower layer is in `sda25`, in which case it is
-populated and recovery would overwrite it, or `dm-0` is composed of
-something else and `sda25` is stale.
+On the live ROM the root is `/dev/block/dm-0`, `dm/name` is `system`,
+and it is an ext4 filesystem with `block_size` 4096, `block_count`
+274932 and its superblock magic `53ef` at `+1080` — that is, the same
+slice stage 1 mounts, reached through device mapper instead of a loop
+device. So `dm-0` is that slice, and `/system` is a directory on it, not
+a separate partition.
 
-One read settles which, and it needs a privilege Android does not give
-out:
-
-```sh
-adb shell 'cmd dmctl dump-table dm-0'   # or: dmsetup table dm-0
-```
+That question used to be open, because it needs a read only the kernel
+can make: every `dd` of `sda25` from the running ROM returns an I/O
+error and prints uninitialised buffer content, which is how a first
+attempt at this produced a plausible-looking but wrong offset for
+`vendor`. It is settled now — the metadata is read by our own kernel
+during stage 1, and the five slices and their types are measured above.
 
 The kernel side is ready for whatever is there:
 
@@ -484,8 +485,8 @@ now has a stage 1:
 ### The stage-1 hand-over
 
 After the USB summary, before the heartbeat, the init looks for a ROM.
-The test is `/system/bin/init` — a bootable Android root cannot boot
-without it, and everything else is downstream of it.
+The test is a real `init` in the image — a bootable Android root cannot
+boot without it, and everything else is downstream of it.
 
 The search order is the part that matters, because the naive version is
 dangerous. `dm-0` on this handset is the ROM's own root and `dm-41` is
@@ -523,11 +524,37 @@ cost a statfs each and the filesystem that matches says so itself.
 `arch/arm64/configs/exynos9820-beyond2lte-android_defconfig`, so the
 kernel can honour it.
 
-If it mounts and `/system/bin/init` is executable, stage 1 mounts
-`vendor`, `product`, `odm` and `system_ext` the same way - each from its
-own extent in the metadata - puts the ROM's dynamic linker where the
-ELF's recorded path looks for it, and `exec`s it. `exec`, not fork: from
-that moment the kernel has one PID 1 and it is the ROM's.
+If it mounts and the image carries an `init`, stage 1 mounts `vendor`,
+`product`, `odm` and `system_ext` the same way - each from its own
+extent in the metadata - and then hands the whole thing over with
+`switch_root`. `switch_root`, not a plain `exec`, and the difference is
+the bug that cost build 257.
+
+**The image is the filesystem root.** It is a system-as-root tree, and
+its links are absolute:
+
+```
+/init          -> /system/bin/init     16 bytes
+/bin           -> /system/bin          absolute symlink
+/system/bin/init                       2700336 bytes
+```
+
+Mounted at `/system` - which is what stage 1 used to do - both links
+point back into the mountpoint they sit inside. The mount itself
+succeeds, the superblock is valid, and yet `ls /system` is empty and
+every absolute path resolves to nothing, because the kernel follows
+`/system/bin` to `/system/bin`, which is inside the same mount, and so
+on. That is why an earlier build mounted the right slice of the right
+container and then reported "no /system/bin/init". The mount was never
+the problem; the mountpoint was.
+
+So the image is mounted at `/rom` and becomes `/` through `switch_root`,
+exactly what the live ROM does with the same image. The absolute links
+then mean what they were written to mean, `/system/lib64` is the image's
+own `system/lib64`, and the bind-mount scaffolding that existed only to
+paper over the wrong mountpoint is gone. `switch_root` discards the
+initramfs and `exec`s, so from that moment the kernel has one PID 1 and
+it is the ROM's.
 
 If anything is wrong it stays in the shell and says why, on the console
 and on every heartbeat:
