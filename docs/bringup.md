@@ -497,24 +497,37 @@ never chosen by number:
 2. `/dev/block/by-name/system`, then `/dev/disk/by-partlabel/system`;
 3. `/dev/sda25`, the partition the bootloader admits it writes to.
 
-Then the filesystem type: `ext4` and `f2fs`, in that order, because
-`vendor/etc/fstab*` lists more than one of them for the same partition and
-an image may swap them.
+Then the filesystem type: `ext4`, `erofs`, `f2fs`, in that order.
 
-`erofs` is not in that list, and a flash found out why. It was tried here
-because the vendor fstab mentions it, but the ROM that has to mount these
-partitions reads its own `fs_mgr` first: LineageOS 23.2's
-`android_system_core/fs_mgr/fs_mgr.cpp` recognises exactly two names,
-`"ext4"` and `"f2fs"`. A system image this ROM could not mount itself is
-not a system image this ROM ships. So an `erofs` attempt can only ever
-succeed on a partition that is already something else — and on the handset
-none of the three mounted, which is what the probe below exists to explain.
+`erofs` belongs in that list, and a previous revision removed it for the
+wrong reason. The reasoning then was that LineageOS 23.2's
+`android_system_core/fs_mgr/fs_mgr.cpp` recognises only `"ext4"` and
+`"f2fs"`, so an image this ROM cannot mount itself is not an image it
+ships. That is true of *physical* partitions, and it is why `fs_mgr` is
+irrelevant here: `vendor` on this phone is a logical partition inside
+`super`, mounted by stage 1 before any `fs_mgr` exists. Measured on the
+live ROM by loop-mounting each slice at its metadata extent:
+
+```
+system      1048576   ext4     adb_keys apex bin
+vendor      1145315328  erofs   bin build.prop etc      <- magic e2e1f5e0 at +1024
+product     1339514880  ext4    app bin etc
+odm         3879829504  ext4    etc lost+found
+system_ext  3880878080  ext4    app bin etc
+```
+
+So four are ext4 and one is erofs, and no single order avoids a failed
+attempt. Trying all three is the honest approach: the failed attempts
+cost a statfs each and the filesystem that matches says so itself.
+`CONFIG_EROFS_FS=y` is already in
+`arch/arm64/configs/exynos9820-beyond2lte-android_defconfig`, so the
+kernel can honour it.
 
 If it mounts and `/system/bin/init` is executable, stage 1 mounts
-`vendor`, `product`, `odm` and `system_ext` at the paths stage 2 expects,
-puts the ROM's dynamic linker where the ELF's recorded path looks for it,
-and `exec`s it. `exec`, not fork: from that moment the kernel has one
-PID 1 and it is the ROM's.
+`vendor`, `product`, `odm` and `system_ext` the same way - each from its
+own extent in the metadata - puts the ROM's dynamic linker where the
+ELF's recorded path looks for it, and `exec`s it. `exec`, not fork: from
+that moment the kernel has one PID 1 and it is the ROM's.
 
 If anything is wrong it stays in the shell and says why, on the console
 and on every heartbeat:

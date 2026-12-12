@@ -828,7 +828,7 @@ ROM_WHY=""
 
 rom_try_mount () {
   local dev="$1" dir="$2" t
-  for t in ext4 f2fs; do
+  for t in ext4 erofs f2fs; do
     mount -t "$t" -o ro "$dev" "$dir" 2>/dev/null || continue
     echo "$t"
     return 0
@@ -971,11 +971,20 @@ lp_compose () {
         fi
         lp_note "loop device is $loop"
         [ -d "$dir" ] || mkdir -p "$dir" 2>/dev/null
-        if mount -t ext4 -o ro "$loop" "$dir" 2>>"$LOGFILE"; then
-          echo ext4
-          return 0
-        fi
-        lp_note "ext4 mount of $loop on $dir failed: $(tail -n 1 "$LOGFILE" 2>/dev/null)"
+        # All three, in this order, because this ROM mixes them: system,
+        # product, odm and system_ext are ext4, vendor is erofs (its
+        # superblock magic e2e1f5e0 sits at +1024). erofs first costs one
+        # failed mount on the ext4 ones and is right on vendor; ext4
+        # first is right on four of five. Neither order is free, so try
+        # them and let the filesystem say which it is.
+        local t
+        for t in ext4 erofs f2fs; do
+          if mount -t "$t" -o ro "$loop" "$dir" 2>>"$LOGFILE"; then
+            echo "$t"
+            return 0
+          fi
+        done
+        lp_note "no filesystem mounted $loop on $dir (magic at +1080=$(dd if="$dev" bs=1 skip=$(( bytes + 1080 )) count=2 2>/dev/null | od -An -tx1 | tr -d ' \n'), at +1024=$(dd if="$dev" bs=1 skip=$(( bytes + 1024 )) count=4 2>/dev/null | od -An -tx1 | tr -d ' \n'))"
         losetup -d "$loop" 2>/dev/null
         return 1
       fi
