@@ -66,6 +66,11 @@ CMDLINE = (
     # path the handset takes, the kernel has to end up with a root.
     " root=/dev/sda25"
     " rootwait"
+    # init is the kernel's own default, but only for an initramfs it can
+    # identify as one. Say it: after root= matches, a header that omits it
+    # and a device tree that carries it are two different boots, and the
+    # drift check only compares what is written down.
+    " init=/init"
 )
 BOOT_PARTITION_SIZE = 57_671_680  # SM-G970F boot partition, measured
 SIZE_MARGIN = 2 * 1024 * 1024     # keep 2 MiB headroom, as upstream packager

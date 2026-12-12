@@ -103,11 +103,14 @@ printf -- '--- end digest ---\n'
 root_check() {	# <label> <file>
 	_r=scripts/package-boot-img.py
 	[ "$2" = devicetree ] && _r=arch/arm64/boot/dts/exynos/exynos9820-beyond0lte.dts
-	if grep -q -- 'root=/dev/sda25' "$_r" && grep -q -- 'rootwait' "$_r"; then
-		printf 'PASS: %s names root=/dev/sda25 rootwait\n' "$1"
+	_miss=
+	grep -q -- 'root=/dev/sda25' "$_r" || _miss="root=/dev/sda25"
+	grep -q -- 'rootwait' "$_r" || _miss="$_miss rootwait"
+	grep -q -- 'init=/init' "$_r" || _miss="$_miss init=/init"
+	if [ -z "$_miss" ]; then
+		printf 'PASS: %s names root=/dev/sda25 rootwait init=/init\n' "$1"
 	else
-		printf 'FAIL: %s does not name root=/dev/sda25 rootwait in %s\n' \
-			"$1" "$_r" >&2
+		printf 'FAIL: %s is missing %s in %s\n' "$1" "$_miss" "$_r" >&2
 		fail=1
 	fi
 }
