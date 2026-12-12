@@ -720,26 +720,41 @@ if [ -z "$TARGET" ]; then
   done
 fi
 
+# write_scratch_log -- put the current state on dqmdbg.
+#
+# Split out of log_to_host because a *successful* boot needs it too, and
+# that was the gap that cost a whole flash: stage 1 handed the phone to
+# the ROM with switch_root, which discards the initramfs and with it
+# every line this script had written, and dqmdbg still held the previous
+# build's log. A host then had no way to tell "the hand-over worked and
+# Android crashed later" from "the hand-over never happened".
+write_scratch_log () {
+  [ -n "$TARGET" ] || return 1
+  {
+    echo "REDLINE-LOG-V1"
+    echo "stage: $1"
+    echo "kernel: $(uname -a)"
+    echo "cmdline: $(cat /proc/cmdline)"
+    echo "ROM_WHY: $ROM_WHY"
+    echo "COLLECT: $COLLECT"
+    cat "$LOGFILE"
+  } > /tmp/redline-out.txt 2>/dev/null
+  # Offset 64 KiB: the flag lives at the start of the partition.
+  dd if=/tmp/redline-out.txt of="$TARGET" bs=4096 seek=16 conv=notrunc 2>/dev/null
+  sync
+  say "LOGDUMP: wrote $(wc -c < /tmp/redline-out.txt) bytes to $TARGET ($1)"
+}
+
 # log_to_host -- write everything we know to dqmdbg, and decide whether
 # to hand the phone back to the download port so the host can read it.
-# Called once, after the mount has been attempted, so that the log holds
+# Called after the mount has been attempted, so that the log holds
 # the result of that attempt.
 RETURN=""
 log_to_host () {
   say "--- leaving the log for the host ---"
   dmesg >> "$LOGFILE" 2>/dev/null
   if [ -n "$TARGET" ]; then
-    {
-      echo "REDLINE-LOG-V1"
-      echo "kernel: $(uname -a)"
-      echo "cmdline: $(cat /proc/cmdline)"
-      echo "ROM_WHY: $ROM_WHY"
-      echo "COLLECT: $COLLECT"
-      cat "$LOGFILE"
-    } > /tmp/redline-out.txt 2>/dev/null
-    # Offset 64 KiB: the flag lives at the start of the partition.
-    dd if=/tmp/redline-out.txt of="$TARGET" bs=4096 seek=16 conv=notrunc 2>/dev/null
-    say "LOGDUMP: wrote $(wc -c < /tmp/redline-out.txt) bytes to $TARGET"
+    write_scratch_log "shell"
     # The flag was read and cleared at the top of this script; report it.
     if [ "$REPORT" = 1 ]; then
       say "LOGDUMP: the host asked for a report - handing back to the download port"
@@ -1264,11 +1279,13 @@ if [ -z "$ROM_WHY" ]; then
   # stage-2 that inherits our namespace will look for it too. Recreate it
   # from ro.boot.boot_devices when it is absent - one symlink, and the
   # absence is silent otherwise.
+  # The host name is needed twice - for the bootdevice link and for the
+  # by-name directory below - so take it out of the branch. The cmdline
+  # may carry the short form (13d60000.ufs) or the device-tree path
+  # (soc@0/13d60000.ufs); the last component is the host either way.
+  BOOTDEV=$(sed -n 's/.*androidboot\.boot_devices=\([^ ]*\).*/\1/p' /proc/cmdline 2>/dev/null | head -n 1)
+  BOOTDEV=${BOOTDEV##*/}
   if [ ! -e /dev/block/bootdevice ]; then
-    BOOTDEV=$(sed -n 's/.*androidboot\.boot_devices=\([^ ]*\).*/\1/p' /proc/cmdline 2>/dev/null | head -n 1)
-    # Short form (13d60000.ufs) or device-tree path
-    # (soc@0/13d60000.ufs): take the last component that names an host.
-    BOOTDEV=${BOOTDEV##*/}
     if [ -n "$BOOTDEV" ] && [ -d "/dev/block/platform/$BOOTDEV" ]; then
       mkdir -p /dev/block 2>/dev/null
       ln -sfn "platform/$BOOTDEV" /dev/block/bootdevice 2>/dev/null \
@@ -1277,6 +1294,69 @@ if [ -z "$ROM_WHY" ]; then
       say "STAGE1: no /dev/block/bootdevice (boot_devices=${BOOTDEV:-unset})"
     fi
   fi
+  # Android names its partitions through
+  #   /dev/block/platform/<host>/by-name/<label>
+  # and that directory is normally built by ueventd from the device
+  # tree's firmware/android/fstab node. This kernel's DTS has no such
+  # node, so ueventd coldboots, finds nothing to name, and every
+  # physical partition stays unavailable: on the first boot that reached
+  # Android, fs_mgr skipped /metadata, /cache, /efs, /sec_efs and
+  # /userdata with "No such file or directory", mounted a read-only /data,
+  # and bpfloader's failure rebooted the phone.
+  #
+  # Build the directory here instead. The labels are the GPT ones the
+  # kernel already publishes as PARTNAME for each block device, so this
+  # copies what the medium says rather than inventing a table, and it is
+  # idempotent: a ROM that ships its own node gets the same links.
+  #
+  # Two roots, because the ROM's fstab uses the host path and older
+  # Android uses the bootdevice one:
+  #   /dev/block/platform/13d60000.ufs/by-name/<label> -> ../../<dev>
+  #   /dev/block/by-name/<label>                       -> ../<dev>
+  link_by_name () {
+    local base="$1" up="$2" n=0 d name disk
+    mkdir -p "$base" 2>/dev/null || return 1
+    # Prefer the kernel's own PARTNAME: it is what ueventd would use, so
+    # it is by definition the name Android expects.
+    for d in /sys/class/block/sd*; do
+      [ -e "$d" ] || continue
+      [ -e "$d/partition" ] || continue
+      name=$(cat "$d/uevent" 2>/dev/null | sed -n 's/^PARTNAME=//p' | head -n 1)
+      [ -n "$name" ] || continue
+      ln -sfn "$up$(basename "$d")" "$base/$name" 2>/dev/null && n=$((n + 1))
+    done
+    # Fall back to the GUID partition table on the medium. Entry i of the
+    # table is 128 bytes at LBA 2 and describes sd<disk><i+1>; its name
+    # is 72 bytes of UTF-16LE at +56, and every label on this phone is
+    # ASCII, so dropping the zero bytes turns it back into text. This
+    # exists because the kernel is not guaranteed to publish PARTNAME,
+    # and a boot that reached Android without it had no /data at all.
+    if [ "$n" -eq 0 ]; then
+      for disk in /dev/sda /dev/sdb; do
+        [ -b "$disk" ] || continue
+        local num i nm
+        num=$(dd if="$disk" bs=1 skip=$(( 512 + 80 )) count=4 2>/dev/null \
+              | od -An -tu4 | tr -d ' ')
+        [ -n "$num" ] || continue
+        say "STAGE1: $disk has no PARTNAME; reading $num GPT entries"
+        i=0
+        while [ "$i" -lt "$num" ]; do
+          nm=$(dd if="$disk" bs=1 skip=$(( 1024 + i * 128 + 56 )) count=72 2>/dev/null \
+               | tr -d '\000' | sed 's/[[:space:]]*$//')
+          if [ -n "$nm" ]; then
+            ln -sfn "$up$(basename "$disk")$((i + 1))" "$base/$nm" 2>/dev/null \
+              && n=$((n + 1))
+            say "STAGE1:   $nm -> $(basename "$disk")$((i + 1))"
+          fi
+          i=$((i + 1))
+        done
+        break
+      done
+    fi
+    say "STAGE1: $base: $n by-name links"
+  }
+  link_by_name "/dev/block/platform/$BOOTDEV/by-name" "../../"
+  link_by_name /dev/block/by-name ../
   # The image is the filesystem root, so it has to become the root. That
   # is what switch_root is for, and it is what makes the absolute
   # symlinks inside the image resolve: /init -> /system/bin/init and
@@ -1301,6 +1381,11 @@ if [ -z "$ROM_WHY" ]; then
   for d in dev proc sys; do
     [ -d "$ROMROOT/$d" ] || mkdir -p "$ROMROOT/$d" 2>/dev/null
   done
+  # Write the log *before* crossing over. switch_root deletes the
+  # initramfs, so anything not already on dqmdbg is gone, and the host
+  # is left unable to distinguish a hand-over that worked from one that
+  # never ran. A boot that reaches here leaves a log saying so.
+  write_scratch_log "switch_root"
   sync
   # No bind mounts: with the image as /, /system/lib64 is simply the
   # image's own system/lib64, which is where the ROM keeps it.
