@@ -74,6 +74,7 @@ for applet in sh ash mount umount mountpoint cat ls uname dmesg hostname lsmod i
   md5sum sha1sum stat df du free ifconfig ip route ping netstat arp \
   tar gunzip bzip2 unzip xz sha256sum \
   uniq comm split seq nl tac printf test true false yes \
+  losetup mkswap swapon swapoff \
   clear wget telnetd httpd blkid od xxd hexdump; do
   ln -s busybox "$ROOT/bin/$applet"
 done
@@ -895,11 +896,12 @@ lp_note () {
   echo "LP: $*" > /dev/console 2>/dev/null
 }
 
-# lp_compose <container> <metadata-offset> <dm-name> -- map one logical
-# partition into /system and echo its filesystem type. Returns non-zero
-# and says why if the metadata does not describe it.
+# lp_compose <container> <metadata-offset> <partition> <mountpoint> --
+# mount one logical partition taken from the container's metadata, and
+# echo the filesystem type. Returns non-zero and says why if the
+# metadata does not describe it.
 lp_compose () {
-  local dev="$1" meta="$2" want="$3" hdr hsz magic major
+  local dev="$1" meta="$2" want="$3" dir="${4:-/system}" hdr hsz magic major
   hdr=/tmp/.lp_hdr; : > "$hdr" 2>/dev/null || hdr=/run/.lp_hdr
   dd if="$dev" bs=1 skip="$meta" count=256 2>/dev/null > "$hdr" || {
     lp_note "cannot read metadata at $meta of $dev"; return 1; }
@@ -931,31 +933,50 @@ lp_compose () {
       eidx=$(dd if="$dev" bs=1 skip=$(( ent + 40 )) count=4 2>/dev/null | od -An -tu4 | tr -d ' ')
       en=$(dd if="$dev" bs=1 skip=$(( ent + 44 )) count=4 2>/dev/null | od -An -tu4 | tr -d ' ')
       lp_note "$want is partition $i, $en extent(s) from $eidx"
-      # One extent is the normal case, and it needs no device mapper at
-      # all: the kernel mounts a window into the container directly, with
-      # ext4's sb= option naming where the superblock sits. That matters
-      # here because this initramfs has no dmsetup (busybox has no such
-      # applet) and fs_mgr's own device mapper is not available to us.
+      # One extent is the normal case and needs no device mapper: a loop
+      # device over the container at the extent's byte offset is the
+      # standard way to mount a filesystem that starts partway into a
+      # device, and it is what Android itself would do.
+      #
+      # ext4's own sb= option is not usable here, and the reason is worth
+      # writing down so nobody tries it again: ext4_load_super computes
+      # logical_sb_block = s_sb_block * EXT4_MIN_BLOCK_SIZE and then
+      # do_div(logical_sb_block, blocksize), which divides the byte offset
+      # by the block size and passes the quotient to
+      # ext4_sb_bread_unmovable as a *block number within the device*.
+      # The remainder is used only as an offset inside the first buffer.
+      # An offset of one full block or more is therefore discarded, so
+      # sb= can slide within a block and no further.
       if [ "$en" = "1" ]; then
         local eo=$(( meta + hsz + eoff + eidx * esz ))
-        # Extents are in 512-byte sectors. ext4 counts s_sb_block in
-        # 1024-byte units (EXT4_MIN_BLOCK_SIZE), so sectors / 2.
-        local start_kib
-        local start
+        local start secs bytes sizelimit loop
+        # Extents are in 512-byte sectors, and so is losetup's -o.
         start=$(dd if="$dev" bs=1 skip=$(( eo + 12 )) count=8 2>/dev/null \
                 | od -An -tu8 | tr -d ' ')
-        start_kib=$(( start / 2 ))
-        # ext4's magic at the offset the metadata predicts. If this is
-        # not 53ef the arithmetic is wrong and no mount option saves it,
-        # so say so before blaming the mount.
-        lp_note "$want starts at sector $start = sb=$start_kib, magic there=$(dd if="$dev" bs=1 skip=$(( start * 512 + 1080 )) count=2 2>/dev/null | od -An -tx1 | tr -d ' \n') (want 53ef)"
-        if mount -t ext4 -o ro,sb="$start_kib" "$dev" /system 2>>"$LOGFILE"; then
+        secs=$(dd if="$dev" bs=1 skip="$eo" count=8 2>/dev/null \
+               | od -An -tu8 | tr -d ' ')
+        bytes=$(( start * 512 ))
+        sizelimit=$(( secs * 512 ))
+        # The magic at the offset the metadata predicts, before any mount
+        # is attempted: if this is not 53ef nothing else here can help.
+        lp_note "$want: sector $start = byte $bytes, size $(( secs / 2048 )) MiB, magic=$(dd if="$dev" bs=1 skip=$(( bytes + 1080 )) count=2 2>/dev/null | od -An -tx1 | tr -d ' \n') (want 53ef)"
+        loop=$(losetup -f 2>/dev/null)
+        if [ -z "$loop" ]; then
+          lp_note "no free loop device"
+          return 1
+        fi
+        if ! losetup -o "$bytes" --sizelimit "$sizelimit" "$loop" "$dev"; then
+          lp_note "losetup -o $bytes failed on $dev"
+          return 1
+        fi
+        lp_note "loop device is $loop"
+        [ -d "$dir" ] || mkdir -p "$dir" 2>/dev/null
+        if mount -t ext4 -o ro "$loop" "$dir" 2>>"$LOGFILE"; then
           echo ext4
           return 0
         fi
-        lp_note "ext4 mount failed: $(tail -n 2 "$LOGFILE" 2>/dev/null | tr '\n' ' ')"
-        mount -t f2fs -o ro "$dev" /system 2>/dev/null && { echo f2fs; return 0; }
-        lp_note "mounting $dev +$start_kib KiB did not work"
+        lp_note "ext4 mount of $loop on $dir failed: $(tail -n 1 "$LOGFILE" 2>/dev/null)"
+        losetup -d "$loop" 2>/dev/null
         return 1
       fi
       lp_note "$want spans $en extents, which needs device mapper"
@@ -1096,10 +1117,21 @@ if [ -z "$ROM_WHY" ]; then
   for pair in "vendor:/vendor" "product:/product" "odm:/odm" "system_ext:/system_ext"; do
     name=${pair%%:*}
     dir=${pair##*:}
+    # These live in the same container, as sibling slices of the same
+    # metadata. Mount them the same way /system was mounted: a loop
+    # device at the extent the metadata gives. A bare mount of the
+    # container would read the reserved area and fail, which is what
+    # this used to do.
+    if [ -n "$SUPER_DEV" ] && \
+       lp_compose "$SUPER_DEV" 12288 "$name" "$dir" >/dev/null 2>&1; then
+      say "STAGE1: $name mounted from $SUPER_DEV via its metadata"
+      continue
+    fi
+    say "STAGE1: $name not in the metadata - trying the device names"
     dev=""
-    # Same rule as /system: the dm name identifies the payload; the
-    # GPT label is the fallback; never a bare partition number, which
-    # is how a vendor mount silently becomes product.
+    # The dm name identifies the payload; the GPT label is the fallback;
+    # never a bare partition number, which is how a vendor mount
+    # silently becomes product.
     for d in /dev/block/dm-*; do
       [ -b "$d" ] || continue
       case "$(cat "/sys/block/$(basename "$d")/dm/name" 2>/dev/null)" in

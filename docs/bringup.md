@@ -282,6 +282,32 @@ already reserves for the vendor's debug snapshot (`0xeb308000`), which
 the kernel fills with the console continuously and the vendor's kernel
 reads back as `/sys/fs/pstore/console-ramoops-0`.
 
+#### A failed mount now reports itself
+
+Two things stopped that log from ever explaining a failure, and both are
+fixed in `scripts/build-test-initramfs.sh`.
+
+The log was written *before* the mount was tried, so the file on
+`dqmdbg` could not contain the mount result, and the hand-off back to the
+download port could not be armed by a failure it had not yet seen. The
+mount now runs first; `log_to_host()` follows it and writes `ROM_WHY`,
+the collect flag, the hand-off state and the whole log. The shell loop
+refreshes it every six beats, so a boot that keeps running reports where
+it currently stands rather than a snapshot from three minutes earlier.
+
+The parser's diagnostics were also being swallowed. `lp_compose` is
+called inside `$( )`, so anything it echoed went into a captured
+subshell and reached neither the console nor the log - the parser could
+run, fail, and leave no trace. `lp_note()` writes to the log file and
+`/dev/console` directly, which are file descriptors rather than captured
+stdout, and now records the metadata magic, every partition name walked,
+the extent chosen, and the ext4 magic at the predicted offset *before*
+the mount is attempted.
+
+A mount failure also arms the hand-off by itself, without the `RD01`
+flag: the boot writes its log and returns to the download port, so a
+failed boot reports without anyone standing over the phone.
+
 #### What the rings turn out to hold
 
 The rings are not emptied by a reboot, so the first thing the test
@@ -612,6 +638,16 @@ already handled in this tree, and each is worth remembering:
   path, so a boot that died anywhere else left it set and the *next*
   boot left the USB bus on its own. It is now read and cleared at the
   top of the init, before anything can fail.
+- **A diagnostic printed inside `$( )` reaches nobody.** `lp_compose`
+  runs in a command substitution, so every `echo` it made was captured
+  and thrown away with the subshell. A parser that failed correctly
+  still left no evidence on the console or in the log. Diagnostics now
+  write to the log file and `/dev/console` through `lp_note`, which are
+  descriptors rather than captured stdout.
+- **Writing the log before the mount writes a log about nothing.** The
+  log block ran ahead of the mount, so `dqmdbg` could never hold the
+  mount result and the return-to-download flag could never be armed by
+  it. The mount is attempted first, then `log_to_host()` runs.
 
 The full record of those attempts is in
 [`docs/history/first-attempt.md`](history/first-attempt.md).
