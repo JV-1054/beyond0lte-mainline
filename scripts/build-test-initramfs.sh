@@ -893,7 +893,7 @@ le_u64 () {
 # captured stdout, so they get through.
 lp_note () {
   echo "LP: $*" >> "$LOGFILE" 2>/dev/null
-  echo "LP: $*" > /dev/console 2>/dev/null
+  echo "LP: $*" > "$OUT" 2>/dev/null
 }
 
 # lp_compose <container> <metadata-offset> <partition> <mountpoint> --
@@ -1002,7 +1002,13 @@ lp_compose () {
 lp_find_super () {
   local d
   for d in /dev/block/by-name/super /dev/block/by-name/system /dev/sda25; do
-    [ -b "$d" ] && { echo "$d"; return 0; }
+    [ -b "$d" ] || { lp_note "no $d"; continue; }
+    # Say where it really points. by-name is a symlink the bootloader
+    # made, and on this phone by-name/system is the super container, so
+    # a stale or unexpected target here is worth seeing in the log.
+    lp_note "$d -> $(readlink -f "$d" 2>/dev/null)"
+    echo "$d"
+    return 0
   done
   return 1
 }
@@ -1052,6 +1058,7 @@ if [ -d /system ] && [ -z "$ROM_WHY" ]; then
         ROM_WHY=""
       else
         say "LP: could not mount system from metadata, falling back"
+        lp_note "system did not mount; the reasons are above"
         # Ask here as well as in the loop below. A boot that fails at the
         # mount is the interesting one, and it must not sit silently in a
         # shell whose screen nobody is standing in front of.
