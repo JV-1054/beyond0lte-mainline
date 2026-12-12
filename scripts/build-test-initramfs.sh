@@ -1268,6 +1268,39 @@ echo "MARKER: STAGE1_SHELL: $ROM_WHY" > "$OUT" 2>/dev/null
 log_to_host
 arm_handoff
 
+# Arm the way back before exec can take the shell away.
+#
+# The hand-off used to live inside the shell loop below, which is exactly
+# the shell that `exec` replaces when stage 1 succeeds. So the moment
+# init started, the phone lost the only thing that could send it back to
+# the download port, and a host with no console could not recover it. Arm
+# it as a separate process that exec cannot reach: if the ROM's init is
+# healthy it will have taken over the device before the timer expires
+# (Android reboots itself, or runs for as long as the battery lasts), and
+# if init dies on its feet this returns the phone.
+if [ "$HANDOFF" = download ] && [ -z "$ROM_WHY" ]; then
+  (
+    slept=0
+    while [ "$slept" -lt 150 ]; do
+      sleep 5
+      slept=$((slept + 5))
+      # Stand down unless PID 1 is still our shell. "Still ours" is a
+      # narrow match: the shell that runs this script, or busybox sh.
+      # Everything else - the ROM's init, a crash, an empty cmdline -
+      # means stage 1 is no longer holding the phone and the watchdog has
+      # nothing to recover.
+      cur=$(tr '\0' ' ' < /proc/1/cmdline 2>/dev/null)
+      case "$cur" in
+        */build-test-initramfs*|*/busybox\ sh*) ;;
+        *) exit 0 ;;
+      esac
+    done
+    /bin/reboot-cmd download
+  ) >/dev/null 2>&1 &
+  HANDOFF_WD=$!
+  echo "MARKER: HANDOFF_WATCHDOG armed (pid $HANDOFF_WD, survives exec)" > "$OUT" 2>/dev/null
+fi
+
 n=0
 while true; do
   n=$((n+1))
@@ -1347,10 +1380,23 @@ while true; do
     sleep 2
     # The helper only comes back if the reboot syscall was refused.
     # Its exit code is the clue, so capture it instead of shrugging.
-    /bin/reboot-cmd download
-    HRC=$?
-    echo "HANDOFF: reboot-cmd returned rc=$HRC" > "$OUT" 2>/dev/null
-    echo "MARKER: HANDOFF_FAILED rc=$HRC" > "$OUT" 2>/dev/null
+    # Ask more than once: a single refusal used to strand the phone in a
+    # shell whose console the host could no longer open, with no way
+    # back to the download port at all.
+    htry=0
+    while [ "$htry" -lt 5 ]; do
+      /bin/reboot-cmd download
+      HRC=$?
+      echo "HANDOFF: reboot-cmd returned rc=$HRC (attempt $((htry + 1)))" > "$OUT" 2>/dev/null
+      if [ "$HRC" -ne 0 ]; then
+        echo "MARKER: HANDOFF_FAILED rc=$HRC attempt=$((htry + 1))" > "$OUT" 2>/dev/null
+        htry=$((htry + 1))
+        sleep 5
+        continue
+      fi
+      break
+    done
+    [ "$HRC" -ne 0 ] && echo "MARKER: HANDOFF_GAVE_UP rc=$HRC" > "$OUT" 2>/dev/null
   fi
   sleep 5
 done
