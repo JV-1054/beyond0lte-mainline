@@ -1071,6 +1071,19 @@ if [ -d /system ] && [ -z "$ROM_WHY" ]; then
       # layout rather than a guess.
       if FSTYPE=$(lp_compose "$SUPER_DEV" 12288 system 2>/dev/null); then
         say "LP: /system mounted from $SUPER_DEV via its metadata"
+        # The image keeps init at system/bin/init relative to its own
+        # root, so /system/system/bin/init once mounted. The bind mounts
+        # below make that reachable as /system/bin/init, which is the
+        # path stage 2 expects, so prefer the bound path and fall back to
+        # the image's own only if the bind cannot be made.
+        if [ -x /system/system/bin/init ]; then
+          INIT_PATH=/system/bin/init
+          say "LP: init is /system/system/bin/init in the image"
+        elif [ -x /system/bin/init ]; then
+          INIT_PATH=/system/bin/init
+        else
+          INIT_PATH=""
+        fi
         ROM_WHY=""
       else
         say "LP: could not mount system from metadata, falling back"
@@ -1134,8 +1147,10 @@ if [ -n "$ROM_WHY" ] && [ -n "$SYS_DEV" ]; then
   rom_probe
 fi
 
-if [ -z "$ROM_WHY" ] && [ ! -x /system/bin/init ]; then
-  ROM_WHY="no /system/bin/init on $SYS_DEV ($FSTYPE)"
+if [ -z "$ROM_WHY" ] && [ -z "$INIT_PATH" ]; then
+  ROM_WHY="no init in the image on $SYS_DEV ($FSTYPE)"
+  say "LP: neither /system/bin/init nor /system/system/bin/init exists after the mount"
+  ls /system 2>/dev/null | head -20 > "$OUT" 2>/dev/null
   umount /system 2>/dev/null
 fi
 
@@ -1188,9 +1203,9 @@ if [ -z "$ROM_WHY" ]; then
   # image - no symlink needed. If a ROM asks for something else, and it
   # is not there, the exec will fail and say so, which is more useful
   # than a symlink to a path nothing reads.
-  INTERP=$(sed -n 's/.*program interpreter: \(.*\)\]/\1/p' /system/bin/init 2>/dev/null | head -n 1)
+  INTERP=$(sed -n 's/.*program interpreter: \(.*\)\]/\1/p' "${INIT_PATH:-/system/bin/init}" 2>/dev/null | head -n 1)
   if [ -n "$INTERP" ] && [ ! -e "$INTERP" ]; then
-    say "STAGE1: $INTERP (the interpreter /system/bin/init asks for) is missing"
+    say "STAGE1: $INTERP (the interpreter ${INIT_PATH:-/system/bin/init} asks for) is missing"
   fi
   # S-Boot leaves /dev/block/bootdevice -> the UFS host behind; we do not.
   # Android's first-stage mount resolves partitions through it, and a
@@ -1229,15 +1244,15 @@ if [ -z "$ROM_WHY" ]; then
   done
   export ANDROID_ROOT=/system
   export ANDROID_DATA=/data
-  say "STAGE1: $FSTYPE on $SYS_DEV carries /system/bin/init"
+  say "STAGE1: $FSTYPE on $SYS_DEV carries ${INIT_PATH:-/system/bin/init}"
   say "STAGE1: mounts: $(mount | grep -E ' /(system|vendor|product|odm|system_ext) ' | tr '\n' '|')"
-  say "STAGE1: exec /system/bin/init"
+  say "STAGE1: exec ${INIT_PATH:-/system/bin/init}"
   echo "MARKER: STAGE1_EXEC" > "$OUT" 2>/dev/null
   sync
   # exec, not fork: from here on this kernel has exactly one PID 1, and
   # it is the ROM's. If it fails to start, the shell below is gone too,
   # which is the honest outcome - a half-started Android is not a boot.
-  exec /system/bin/init
+  exec "${INIT_PATH:-/system/bin/init}"
   say "STAGE1: exec returned rc=$?"
 fi
 
