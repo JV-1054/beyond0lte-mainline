@@ -85,21 +85,12 @@
           <svg width="40" height="40" viewBox="0 0 64 64" style="flex:none" aria-hidden="true"><polygon points="36,4 16,34 28,34 24,60 48,28 35,28" fill="#ff0000"/></svg>
           <div class="title">REDLINE <span class="accent">CI GATES</span></div>
         </div>
-        <div class="pill">4 JOBS · 1 PIPELINE</div>
+        <div class="pill">3 JOBS · 1 PIPELINE</div>
       </div>
       <div class="sub">Samsung Galaxy S10e · SM-G970F · beyond0lte · mainline Linux 7.2-rc2</div>
     </div>
 
     <div class="flow">
-      <div class="step">
-        <div class="stepcard">
-          <div class="stepno">GATE 0</div>
-          <div class="stepname">plan-build</div>
-          <div class="steptime"><span class="rc small">SMALL</span><span>1 vCPU · ~20 s</span></div>
-          <div class="stepq">Did <b>this commit</b> touch anything the kernel or the boot image is made of? Prose and card renders stop here.</div>
-        </div>
-      </div>
-      <div class="arrow"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"/></svg></div>
       <div class="step">
         <div class="stepcard">
           <div class="stepno">GATE 1</div>
@@ -123,17 +114,9 @@
           <div class="stepno">GATE 3</div>
           <div class="stepname">build-beyond0lte</div>
           <div class="steptime"><span class="rc large">LARGE</span><span>4 vCPU · ~24 min</span></div>
-          <div class="stepq">Kernel + uniLoader + <b>boot.img + AVB footer</b>. The one job that produces something flashable. Runs only if gate 0 says yes.</div>
+          <div class="stepq">Kernel + uniLoader + <b>boot.img + AVB footer</b>. The one job that produces something flashable.</div>
         </div>
       </div>
-    </div>
-
-    <div class="sect">
-      <div class="hd"><span class="k">Gate 0 — plan-build</span><span class="tag">SKIP THE EXPENSIVE ONE</span></div>
-      <div class="row"><div class="lbl">Skips</div><div class="val"><code>docs/</code> · <code>*.md</code> · <code>*.png</code> · <code>*.svg</code> · <code>.github/</code> — and nothing else</div></div>
-      <div class="row"><div class="lbl">Fails open</div><div class="val">no usable base commit, a failed diff, an unknown path all mean <b>build</b>. A lost build is cheaper than a boot image that does not match its sources</div></div>
-      <div class="row"><div class="lbl">Says why</div><div class="val">the script names the file that made it answer yes, and CI prints that line</div></div>
-      <div class="row"><div class="lbl">How</div><div class="val">a <code>setup: true</code> config decides and then continues the pipeline with <code>continue-config.yml</code>, in <b>one job</b> — a <code>when</code> condition cannot read an environment variable, and an answer that has to cross between two jobs finds a way to fail quietly</div></div>
     </div>
 
     <div class="sect">
@@ -189,7 +172,7 @@
     <div class="warn">⚠ <b>xlarge (8 vCPU) is not in this project's plan</b> — CircleCI rejects the job with <code>resource-class-not-in-plan</code> before it starts. Large is the ceiling: 4 vCPU, 15 GB. A push to <b>main</b> also cancels a running probe-branch pipeline, so the two builds have to be sequenced, not run in parallel.</div>
 
     <div class="foot">
-      <span class="stat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#3fb950" stroke-width="2.4" stroke-linecap="round"><path d="M4 12l5 5L20 6"/></svg>Three cheap gates before the <b>expensive one</b></span>
+      <span class="stat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#3fb950" stroke-width="2.4" stroke-linecap="round"><path d="M4 12l5 5L20 6"/></svg>Two cheap gates, then the <b>expensive one</b></span>
       <span class="stat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#58a6ff" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 21h16"/></svg>QEMU is a <b>logic gate</b>, not a device test</span>
       <span class="stat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#d29922" stroke-width="2.2" stroke-linecap="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Only the <b>handset</b> proves a boot</span>
     </div>
