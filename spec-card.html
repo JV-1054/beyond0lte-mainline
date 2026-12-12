@@ -89,7 +89,7 @@
       <div class="kv"><span class="name">Tree pins</span><span class="desc">Linux 7.2 <b>7b698275</b> · Kaze <b>6b9209f5</b> · uniLoader <b>b562da46</b></span></div>
       <div class="kv"><span class="name">Tuning</span><span class="desc">HZ_300 · Kyber I/O scheduler · schedutil default governor · hung-task timeout 60s</span></div>
       <div class="kv"><span class="name">Test initramfs</span><span class="desc"><b>~2.1 MB</b> · busybox-static arm64 · modules · BCM4775 hub FW · pstore + microSD log capture · size varies with the applet links</span></div>
-      <div class="kv"><span class="name">Stage 1</span><span class="desc">finds <code>/system/bin/init</code> by <b>dm name</b>, never by number · tries <b>erofs, ext4, f2fs</b> · mounts vendor/product/odm/system_ext · <b>exec</b>s the ROM's init</span></div>
+      <div class="kv"><span class="name">Stage 1</span><span class="desc">finds <code>/system/bin/init</code> by <b>dm name</b>, never by number · tries <b>ext4, f2fs</b> — the two fs_mgr the ROM itself can mount · mounts vendor/product/odm/system_ext · <b>exec</b>s the ROM's init</span></div>
       <div class="kv"><span class="name">Stage 1 fallback</span><span class="desc">stays in the shell and names the blocker · <code>MARKER: STAGE1_SHELL: &lt;why&gt;</code> on every heartbeat · CI asserts it</span></div>
       <div class="kv"><span class="name">Modules</span><span class="desc">.ko.zst · kernel decompresses on load (MODULE_DECOMPRESS)</span></div>
       <div class="kv"><span class="name">boot.img</span><span class="desc">uniLoader payload · in-tree header writer · <b>byte-identical</b> reconstruction of donor · <b>flashed, PASS</b> — kernel boots and survives</span></div>
@@ -110,7 +110,7 @@
       <div class="kv"><span class="name">The bug</span><span class="desc">MAGIC2 was <b>0xfee1dead</b> (that is MAGIC1) → the kernel refused with <b>-EINVAL</b> and the hand-off could never run</span></div>
       <div class="kv"><span class="name">Scratch partition</span><span class="desc">looked for at <b>mmcblk*p22</b>; this UFS host enumerates as <b>sda22</b>, so the log was never written and <b>RD01</b> never consumed</span></div>
       <div class="kv"><span class="name">Fixed</span><span class="desc">resolved via <code>by-name/dqmdbg</code>, <code>sd*</code> fallback · flag read and cleared at <b>init start</b>, so an aborted boot cannot arm the next one</span></div>
-      <div class="kv"><span class="name">Proven</span><span class="desc">the donor image's hand-off; <b>not</b> that our init consumed the flag — detection is fixed, not re-flashed</span></div>
+      <div class="kv"><span class="name">Proven</span><span class="desc">our init consumes the flag and the marker stream is live over USB · reading it back from <b>sda22</b> is still unproven</span></div>
     </div>
 
     <div class="sect">
@@ -118,20 +118,20 @@
       <div class="kv"><span class="name">0 · plan-build</span><span class="desc">did <b>this commit</b> touch anything the kernel is made of? prose and cards stop here · fails open · <b>small</b> · ~20 s</span></div>
       <div class="kv"><span class="name">1 · validate</span><span class="desc">config merge + <b>DTS compile</b> · asserts FB 1080×2280 and 3-cell reg · <b>medium</b> · ~1.2 min</span></div>
       <div class="kv"><span class="name">2 · test-initramfs-qemu</span><span class="desc">real aarch64 kernel under QEMU virt · <b>10 required markers + 1 absent</b> · <b>medium</b> · ~6 min</span></div>
-      <div class="kv"><span class="name">3 · build-beyond0lte</span><span class="desc">kernel + uniLoader + boot.img + AVB + Odin tar · only if gate 0 said yes · <b>large</b> · ~24 min</span></div>
+      <div class="kv"><span class="name">3 · build-beyond0lte</span><span class="desc">kernel + uniLoader + boot.img + AVB + Odin tar · <b>large</b> · ~24 min, skipped when the commit is prose</span></div>
       <div class="kv"><span class="name">Artifacts</span><span class="desc">Image · .dtb · boot.img · redline-flash.tar · kernel.config · modules.tar.xz · SHA256SUMS · verified locally before every flash</span></div>
     </div>
 
     <div class="sect">
       <div class="hd"><span class="k">What comes next</span><span class="tag">IN ORDER OF VALUE</span></div>
-      <div class="kv"><span class="name">A ROM to hand over to</span><span class="desc">stage 1 is written; nobody has watched it <b>exec</b> a real ROM's init yet</span></div>
+      <div class="kv"><span class="name">A ROM to hand over to</span><span class="desc">stage 1 reaches and probes the ROM partition; watched on the handset, no filesystem mounted, so <b>exec</b> is still unwitnessed</span></div>
       <div class="kv"><span class="name">Resolve what <code>dm-0</code> is</span><span class="desc"><code>dmctl dump-table</code> decides whether <b>sda25</b> is the ROM's lower layer or stale — recovery writes there</span></div>
       <div class="kv"><span class="name">Touch</span><span class="desc">panel + input · the phone becomes usable rather than merely alive</span></div>
       <div class="kv"><span class="name">/data</span><span class="desc"><b>file-based encrypted</b> · without Android's init there is no user data, only a bring-up boot</span></div>
       <div class="kv"><span class="name">Radio</span><span class="desc">the vendor <b>bcmdhd</b> is out; mainline brcmfmac does not speak BCM4375 — the long one</span></div>
     </div>
 
-    <div class="warn" style="background:rgba(63,185,80,.10); border-color:rgba(63,185,80,.32); color:#8fdca0;">✓ <b>The kernel boots on the handset.</b> Odin reported <b>succeed 1 / failed 0</b>; the console shows <b>ICDBG3: INIT ENTERED</b>, the watchdog petting loop and the ALIVE heartbeat. <b>Not</b> that a ROM boots — there is no <code>system</code> filesystem to boot from, and <code>/data</code> is FBE. The handset has been restored from its pinned boot image.</div>
+    <div class="warn" style="background:rgba(63,185,80,.10); border-color:rgba(63,185,80,.32); color:#8fdca0;">✓ <b>The kernel boots on the handset.</b> Odin reported <b>succeed 1 / failed 0</b>; the console shows <b>ICDBG3: INIT ENTERED</b>, the watchdog petting loop and the ALIVE heartbeat. <b>Not</b> that a ROM boots — the <code>system</code> partition is reached and probed, but nothing mounts it, and <code>/data</code> is FBE. The handset has been restored from its pinned boot image.</div>
 
     <div class="foot">
       <span class="stat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#3fb950" stroke-width="2.4" stroke-linecap="round"><path d="M4 12l5 5L20 6"/></svg>Simulator <b>v2</b> — PIC header · memory map · FDT cells · initramfs exec checks</span>
