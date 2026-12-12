@@ -225,8 +225,8 @@ jobs:
             done
             # Stage 1 has to make its decision, and there is no ROM in
             # QEMU, so the decision must be "stay in the shell" and say
-            # why. The other marker, STAGE1_EXEC, is the handset's to
-            # produce; asserting it here would only assert the absence
+            # why. The other marker, STAGE1_SWITCH_ROOT, is the handset's
+            # to produce; asserting it here would only assert the absence
             # of a ROM.
             if grep -aq 'MARKER: STAGE1_SHELL:' qemu-serial.log; then
               echo "PASS: stage 1 decided"
@@ -234,7 +234,7 @@ jobs:
               echo "FAIL: stage 1 said nothing about why it stayed in the shell"
               fail=1
             fi
-            if grep -aq 'MARKER: STAGE1_EXEC' qemu-serial.log; then
+            if grep -aq 'MARKER: STAGE1_SWITCH_ROOT' qemu-serial.log; then
               echo "FAIL: stage 1 handed over to a ROM that is not there"
               fail=1
             fi

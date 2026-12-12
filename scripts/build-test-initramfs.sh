@@ -25,6 +25,10 @@ die() {
   exit 1
 }
 
+warn() {
+  printf 'warning: %s\n' "$*" >&2
+}
+
 MODULES_DIR=${1:?usage: build-test-initramfs.sh <modules_dir> <firmware_patch> <output.cpio.gz>}
 FIRMWARE=${2:?usage: build-test-initramfs.sh <modules_dir> <firmware_patch> <output.cpio.gz>}
 OUTPUT=${3:?usage: build-test-initramfs.sh <modules_dir> <firmware_patch> <output.cpio.gz>}
@@ -63,9 +67,27 @@ mkdir -p "$ROOT/bin" "$ROOT/sbin" "$ROOT/proc" "$ROOT/sys" "$ROOT/dev" \
 cp "$BUSYBOX_BIN" "$ROOT/bin/busybox"
 # The initramfs carries the shell once, at bin/busybox, executable.
 chmod 0755 "$ROOT/bin/busybox"
-# Every applet is a link to it, never a copy: a host whose ln does not
-# really create links (MSYS without winsymlinks) would otherwise put a
-# 1.1 MB copy of busybox under every applet name.
+
+# Ask the binary which applets it actually has, once, before any link is
+# made. Every link below is a symlink to busybox, so a name this build
+# does not carry produces a dangling link that only shows up as
+# "not found" on the handset, minutes into a boot, with no console to
+# read it on. The build host is the last place where that is cheap to
+# find out.
+#
+# The list is asked for once and grepped, rather than asked per name:
+# "--list" costs a process, and this runs 120 times otherwise.
+BB_APPLETS=$("$ROOT/bin/busybox" --list 2>/dev/null | tr ',' '\n')
+if [ -z "$BB_APPLETS" ]; then
+  warn "this busybox does not answer --list; applet availability unchecked"
+fi
+
+# Applets the boot path cannot work without, as opposed to ones that are
+# merely useful. These are checked even when --list said nothing.
+BOOT_CRITICAL="sh mount umount mountpoint mdev losetup switch_root mknod sleep"
+
+MISSING=""
+FATAL=""
 for applet in sh ash mount umount mountpoint cat ls uname dmesg hostname lsmod insmod \
   modprobe depmod mdev mkdir sleep grep find sort head tail zcat gzip \
   cp rm ln poweroff reboot sync dd wc date tr setsid getty login stty \
@@ -76,8 +98,23 @@ for applet in sh ash mount umount mountpoint cat ls uname dmesg hostname lsmod i
   uniq comm split seq nl tac printf test true false yes \
   losetup mkswap swapon swapoff mknod switch_root \
   clear wget telnetd httpd blkid od xxd hexdump; do
+  if [ -n "$BB_APPLETS" ] && ! printf '%s\n' "$BB_APPLETS" | grep -qx "$applet"; then
+    MISSING="$MISSING $applet"
+    # A missing nice-to-have is dropped, not fatal: the shell does not
+    # need `vi` to boot, and a dangling link is worse than no link.
+    case " $BOOT_CRITICAL " in
+      *" $applet "*) FATAL="$FATAL $applet" ;;
+    esac
+    continue
+  fi
   ln -s busybox "$ROOT/bin/$applet"
 done
+if [ -n "$MISSING" ]; then
+  warn "busybox has no:$MISSING (not linked)"
+fi
+if [ -n "$FATAL" ]; then
+  die "busybox is missing applets the boot path needs:$FATAL"
+fi
 
 # --- the userland ------------------------------------------------------
 #
