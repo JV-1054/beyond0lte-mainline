@@ -74,7 +74,7 @@ for applet in sh ash mount umount mountpoint cat ls uname dmesg hostname lsmod i
   md5sum sha1sum stat df du free ifconfig ip route ping netstat arp \
   tar gunzip bzip2 unzip xz sha256sum \
   uniq comm split seq nl tac printf test true false yes \
-  losetup mkswap swapon swapoff \
+  losetup mkswap swapon swapoff mknod \
   clear wget telnetd httpd blkid od xxd hexdump; do
   ln -s busybox "$ROOT/bin/$applet"
 done
@@ -266,6 +266,18 @@ exec 1>/dev/console 2>/dev/console
 mount -t sysfs sysfs /sys 2>/dev/null
 mount -t pstore pstore /sys/fs/pstore 2>/dev/null
 mkdir -p /dev/pts /run /tmp
+mdev -s 2>/dev/null
+
+# Loop devices are how the super container gets mounted, and mdev only
+# creates nodes for devices that exist when it runs. Ask the driver for
+# its devices first, then make the nodes, so losetup -f has something to
+# find even if the driver registered itself late.
+modprobe loop 2>/dev/null
+for n in 0 1 2 3 4 5 6 7; do
+  [ -e "/dev/loop$n" ] && continue
+  mknod "/dev/loop$n" b 7 "$n" 2>/dev/null
+done
+mknod /dev/loop-control c 10 237 2>/dev/null
 mdev -s 2>/dev/null
 
 say "=== S10e mainline test initramfs ==="
