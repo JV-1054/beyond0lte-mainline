@@ -207,6 +207,13 @@ say() {
 # links also survives the numbering moving underneath us.
 SCRATCH=""
 REPORT=0
+# Set when the boot got far enough to fail at something the host needs to
+# see - the mount of /system, in practice. The log is written to dqmdbg
+# below and the phone then hands itself back to the download port, so a
+# failed boot reports without anyone standing over it. Declared here, at
+# the top, because the log block that reads it runs before the mount
+# code that sets it.
+COLLECT=0
 for t in /dev/block/by-name/dqmdbg /dev/disk/by-partlabel/dqmdbg; do
   [ -b "$t" ] && { SCRATCH="$t"; break; }
 done
@@ -638,8 +645,12 @@ sync
 # log and then hands itself back to the download port, and the whole
 # round trip needs nobody's hands at all. The flag itself is read and
 # cleared at the top of this script, not here - see "$REPORT".
-say "--- leaving the log for the host ---"
-dmesg >> "$LOGFILE" 2>/dev/null
+# The log itself is written late, after the mount has been tried - see
+# log_to_host below. Writing it here was the reason a failed mount left
+# no evidence anywhere: this block ran before the mount, so the log
+# never contained its result, and the hand-off could never be triggered
+# by a failure it had not yet seen. Collect the scratch partition now,
+# write later.
 # The scratch partition is dqmdbg, GPT entry 22. Ask the GPT link first:
 # on this SoC the UFS host enumerates as sd*, not mmcblk*, and a scan of
 # /dev/mmcblk* alone finds nothing at all - the log was never written on
@@ -658,25 +669,44 @@ if [ -z "$TARGET" ]; then
     done
   done
 fi
+
+# log_to_host -- write everything we know to dqmdbg, and decide whether
+# to hand the phone back to the download port so the host can read it.
+# Called once, after the mount has been attempted, so that the log holds
+# the result of that attempt.
 RETURN=""
-if [ -n "$TARGET" ]; then
-  {
-    echo "REDLINE-LOG-V1"
-    echo "kernel: $(uname -a)"
-    echo "cmdline: $(cat /proc/cmdline)"
-    cat "$LOGFILE"
-  } > /tmp/redline-out.txt 2>/dev/null
-  # Offset 64 KiB: the flag lives at the start of the partition.
-  dd if=/tmp/redline-out.txt of="$TARGET" bs=4096 seek=16 conv=notrunc 2>/dev/null
-  say "LOGDUMP: wrote $(wc -c < /tmp/redline-out.txt) bytes to $TARGET"
-  # The flag was read and cleared at the top of this script; report it.
-  if [ "$REPORT" = 1 ]; then
-    say "LOGDUMP: the host asked for a report - handing back to the download port"
-    RETURN=download
+log_to_host () {
+  say "--- leaving the log for the host ---"
+  dmesg >> "$LOGFILE" 2>/dev/null
+  if [ -n "$TARGET" ]; then
+    {
+      echo "REDLINE-LOG-V1"
+      echo "kernel: $(uname -a)"
+      echo "cmdline: $(cat /proc/cmdline)"
+      echo "ROM_WHY: $ROM_WHY"
+      echo "COLLECT: $COLLECT"
+      cat "$LOGFILE"
+    } > /tmp/redline-out.txt 2>/dev/null
+    # Offset 64 KiB: the flag lives at the start of the partition.
+    dd if=/tmp/redline-out.txt of="$TARGET" bs=4096 seek=16 conv=notrunc 2>/dev/null
+    say "LOGDUMP: wrote $(wc -c < /tmp/redline-out.txt) bytes to $TARGET"
+    # The flag was read and cleared at the top of this script; report it.
+    if [ "$REPORT" = 1 ]; then
+      say "LOGDUMP: the host asked for a report - handing back to the download port"
+      RETURN=download
+    fi
+    # A boot that failed at the mount is worth reporting without being
+    # asked: the log is on dqmdbg, and the next step is to put the phone
+    # back on the download port so the host can read it, rather than
+    # leave it in a shell nobody is watching.
+    if [ "$COLLECT" = 1 ]; then
+      say "LOGDUMP: the mount failed - handing back to the download port so the host can read this"
+      RETURN=download
+    fi
+  else
+    say "LOGDUMP: no scratch partition found (no dqmdbg, no mmcblk*/sd* p22 of 32768 sectors)"
   fi
-else
-  say "LOGDUMP: no scratch partition found (no dqmdbg, no mmcblk*/sd* p22 of 32768 sectors)"
-fi
+}
 
 # Hand-off to the host, on request only.
 #
@@ -711,6 +741,11 @@ for m in /sys/class/reboot-mode/*/reboot_modes \
 done
 HANDOFF=none
 HANDOFF_WHY="no request on the command line"
+# arm_handoff -- decide whether this boot will return to the download
+# port. Reads $RETURN, which log_to_host sets, so it must be called after
+# the mount has been tried and the log written - not here. Defined now,
+# called later.
+arm_handoff () {
 if grep -qs 'handoff=download' /proc/cmdline 2>/dev/null || [ "$RETURN" = download ]; then
   if [ -n "$MODES" ] && grep -qw download "$MODES" 2>/dev/null; then
     if [ -x /bin/reboot-cmd ]; then
@@ -726,6 +761,7 @@ if grep -qs 'handoff=download' /proc/cmdline 2>/dev/null || [ "$RETURN" = downlo
   fi
 fi
 echo "HANDOFF: $HANDOFF ($HANDOFF_WHY)" > "$OUT" 2>/dev/null
+}
 
 # --- the USB summary, last ------------------------------------------------
 #
@@ -846,16 +882,31 @@ le_u64 () {
   echo $(( lo + hi * 4294967296 ))
 }
 
-# lp_compose <container> <metadata-offset> <dm-name> <out-dir> -- map one
-# logical partition and echo the device that appears. Returns non-zero and
-# says why if the metadata does not describe it.
+# lp_note -- a diagnostic that survives a command substitution.
+#
+# lp_compose is called as $(lp_compose ...), which captures its stdout in
+# a subshell. A plain `say` there would be swallowed, which is why the
+# first attempt at this debugging produced no evidence at all: the
+# parser ran, failed, and said nothing anyone could read. Write to the
+# log file and the console directly - those are file descriptors, not
+# captured stdout, so they get through.
+lp_note () {
+  echo "LP: $*" >> "$LOGFILE" 2>/dev/null
+  echo "LP: $*" > /dev/console 2>/dev/null
+}
+
+# lp_compose <container> <metadata-offset> <dm-name> -- map one logical
+# partition into /system and echo its filesystem type. Returns non-zero
+# and says why if the metadata does not describe it.
 lp_compose () {
   local dev="$1" meta="$2" want="$3" hdr hsz magic major
   hdr=/tmp/.lp_hdr; : > "$hdr" 2>/dev/null || hdr=/run/.lp_hdr
-  dd if="$dev" bs=1 skip="$meta" count=256 2>/dev/null > "$hdr" || return 1
+  dd if="$dev" bs=1 skip="$meta" count=256 2>/dev/null > "$hdr" || {
+    lp_note "cannot read metadata at $meta of $dev"; return 1; }
   magic=$(le_u32 "$hdr" 0)
+  lp_note "magic=$magic (want 1095520304) at $meta of $dev"
   if [ "$magic" != "1095520304" ]; then   # 0x414c5030, "LP_A"
-    echo "metadata at $meta is not LP (magic $magic)"
+    lp_note "metadata at $meta is not LP (magic $magic)"
     rm -f "$hdr"; return 1
   fi
   major=$(dd if="$hdr" bs=1 skip=4 count=2 2>/dev/null | od -An -tu2 | tr -d ' ')
@@ -866,19 +917,20 @@ lp_compose () {
   poff=$(le_u32 "$hdr" 80); pnum=$(le_u32 "$hdr" 84); psz=$(le_u32 "$hdr" 88)
   eoff=$(le_u32 "$hdr" 92); enum=$(le_u32 "$hdr" 96); esz=$(le_u32 "$hdr" 100)
   rm -f "$hdr"
-  say "LP: version $major at $meta, $pnum partitions of $psz bytes, $enum extents of $esz"
+  lp_note "version $major, hsz=$hsz, $pnum parts of $psz, $enum extents of $esz"
 
   local i name first num ext_off
   i=0
   while [ "$i" -lt "$pnum" ]; do
     name=$(dd if="$dev" bs=1 skip=$(( meta + hsz + poff + i * psz )) count=36 2>/dev/null | tr -d '\000')
+    lp_note "partition $i is '$name'"
     if [ "$name" = "$want" ]; then
       # first_extent_index sits at +40, num_extents at +44
       local ent=$(( meta + hsz + poff + i * psz ))
       local eidx en
       eidx=$(dd if="$dev" bs=1 skip=$(( ent + 40 )) count=4 2>/dev/null | od -An -tu4 | tr -d ' ')
       en=$(dd if="$dev" bs=1 skip=$(( ent + 44 )) count=4 2>/dev/null | od -An -tu4 | tr -d ' ')
-      say "LP: $want is partition $i, $en extent(s) from $eidx"
+      lp_note "$want is partition $i, $en extent(s) from $eidx"
       # One extent is the normal case, and it needs no device mapper at
       # all: the kernel mounts a window into the container directly, with
       # ext4's sb= option naming where the superblock sits. That matters
@@ -888,26 +940,30 @@ lp_compose () {
         local eo=$(( meta + hsz + eoff + eidx * esz ))
         # Extents are in 512-byte sectors. ext4 counts s_sb_block in
         # 1024-byte units (EXT4_MIN_BLOCK_SIZE), so sectors / 2.
-        local start_kib start_off
+        local start_kib
         local start
         start=$(dd if="$dev" bs=1 skip=$(( eo + 12 )) count=8 2>/dev/null \
                 | od -An -tu8 | tr -d ' ')
         start_kib=$(( start / 2 ))
-        say "LP: $want starts at sector $start = sb=$start_kib"
-        if mount -t ext4 -o ro,sb="$start_kib" "$dev" /system 2>/dev/null; then
+        # ext4's magic at the offset the metadata predicts. If this is
+        # not 53ef the arithmetic is wrong and no mount option saves it,
+        # so say so before blaming the mount.
+        lp_note "$want starts at sector $start = sb=$start_kib, magic there=$(dd if="$dev" bs=1 skip=$(( start * 512 + 1080 )) count=2 2>/dev/null | od -An -tx1 | tr -d ' \n') (want 53ef)"
+        if mount -t ext4 -o ro,sb="$start_kib" "$dev" /system 2>>"$LOGFILE"; then
           echo ext4
           return 0
         fi
+        lp_note "ext4 mount failed: $(tail -n 2 "$LOGFILE" 2>/dev/null | tr '\n' ' ')"
         mount -t f2fs -o ro "$dev" /system 2>/dev/null && { echo f2fs; return 0; }
-        say "LP: mounting $dev +$start_kib KiB did not work"
+        lp_note "mounting $dev +$start_kib KiB did not work"
         return 1
       fi
-      say "LP: $want spans $en extents, which needs device mapper"
+      lp_note "$want spans $en extents, which needs device mapper"
       return 1
     fi
     i=$(( i + 1 ))
   done
-  echo "no partition named $want in the metadata"
+  lp_note "no partition named $want in the metadata"
   return 1
 }
 
@@ -966,7 +1022,14 @@ if [ -d /system ] && [ -z "$ROM_WHY" ]; then
         ROM_WHY=""
       else
         say "LP: could not mount system from metadata, falling back"
+        # Ask here as well as in the loop below. A boot that fails at the
+        # mount is the interesting one, and it must not sit silently in a
+        # shell whose screen nobody is standing in front of.
+        COLLECT=1
       fi
+    else
+      say "LP: no super device found (looked for by-name/super, by-name/system, /dev/sda25)"
+      COLLECT=1
     fi
     if [ ! mountpoint -q /system 2>/dev/null ]; then
       FSTYPE=$(rom_try_mount "$SYS_DEV" /system) || ROM_WHY="$SYS_DEV did not mount as ext4 or f2fs"
@@ -1101,6 +1164,14 @@ say "STAGE1: staying in the bring-up shell - $ROM_WHY"
 say "STAGE1: system=$(ls /system 2>/dev/null | tr '\n' ' ' | cut -c1-120)"
 echo "MARKER: STAGE1_SHELL: $ROM_WHY" > "$OUT" 2>/dev/null
 
+# The mount has been tried and it failed - that is why this line is
+# reachable at all. Write the log now, when it holds the result, and let
+# the hand-off decide whether this boot returns to the download port on
+# its own. Doing this earlier, before the mount, wrote a log that could
+# not explain the failure and a hand-off that could not be armed by one.
+log_to_host
+arm_handoff
+
 n=0
 while true; do
   n=$((n+1))
@@ -1113,6 +1184,22 @@ while true; do
   # The reason, on every beat: the console keeps the last lines only,
   # so a one-off line at boot is gone by the time anybody looks.
   echo "HANDOFF: $HANDOFF ($HANDOFF_WHY)" > "$OUT" 2>/dev/null
+  # Rewrite the log every few beats. The first write happens once, just
+  # after the mount; if the boot keeps running (a hand-off that could not
+  # arm, say) the host still needs the latest state rather than a
+  # snapshot from three minutes earlier.
+  if [ $((n % 6)) -eq 0 ] && [ -n "$TARGET" ]; then
+    {
+      echo "REDLINE-LOG-V1"
+      echo "kernel: $(uname -a)"
+      echo "cmdline: $(cat /proc/cmdline)"
+      echo "ROM_WHY: $ROM_WHY"
+      echo "COLLECT: $COLLECT"
+      echo "HANDOFF: $HANDOFF ($HANDOFF_WHY)"
+      cat "$LOGFILE"
+    } > /tmp/redline-out.txt 2>/dev/null
+    dd if=/tmp/redline-out.txt of="$TARGET" bs=4096 seek=16 conv=notrunc 2>/dev/null
+  fi
   # Every tenth beat, the details of why: the command line the kernel
   # actually got, the modes the reboot driver published, and what the
   # kernel said about them.
