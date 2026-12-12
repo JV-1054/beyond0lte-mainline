@@ -40,7 +40,10 @@ if [ -z "$BUSYBOX_BIN" ]; then
   BUSYBOX_BIN=$(command -v busybox || true)
 fi
 [ -n "$BUSYBOX_BIN" ] || die "busybox not found; set BUSYBOX_BIN to a static busybox binary"
-[ -x "$BUSYBOX_BIN" ] || die "busybox binary not executable: $BUSYBOX_BIN"
+[ -f "$BUSYBOX_BIN" ] || die "busybox binary not found: $BUSYBOX_BIN"
+if [ ! -x "$BUSYBOX_BIN" ] && [ -z "${BUSYBOX_APPLETS_FILE:-}" ]; then
+  die "busybox binary not executable: $BUSYBOX_BIN"
+fi
 [ -d "$MODULES_DIR" ] || die "modules dir not found: $MODULES_DIR"
 [ -s "$FIRMWARE" ] || die "firmware patch not found or empty: $FIRMWARE"
 grep -Fq '<AsicVersion=0x004775B0>' "$FIRMWARE" \
@@ -77,9 +80,26 @@ chmod 0755 "$ROOT/bin/busybox"
 #
 # The list is asked for once and grepped, rather than asked per name:
 # "--list" costs a process, and this runs 120 times otherwise.
-BB_APPLETS=$("$ROOT/bin/busybox" --list 2>/dev/null | tr ',' '\n')
+#
+# It is asked for only when this host can actually run the binary. The
+# arm64 image is routinely built on an amd64 machine, where executing
+# it fails with ENOEXEC - and under "set -e" that failure, inside a
+# command substitution, takes the whole build down with it. Deciding
+# by architecture is not an option here (the cross build is normal), so
+# the rule is: if it does not run, say so and carry on unchecked.
+# BUSYBOX_APPLETS_FILE lets the caller supply the names as data instead.
+BB_APPLETS=""
+if [ -n "${BUSYBOX_APPLETS_FILE:-}" ]; then
+  if [ -r "$BUSYBOX_APPLETS_FILE" ]; then
+    BB_APPLETS=$(tr ', ' '\n\n' < "$BUSYBOX_APPLETS_FILE" | sed '/^$/d')
+  else
+    die "BUSYBOX_APPLETS_FILE not readable: $BUSYBOX_APPLETS_FILE"
+  fi
+elif "$ROOT/bin/busybox" --list >"$ROOT/bb-applets" 2>/dev/null; then
+  BB_APPLETS=$(tr ', ' '\n\n' < "$ROOT/bb-applets" | sed '/^$/d')
+fi
 if [ -z "$BB_APPLETS" ]; then
-  warn "this busybox does not answer --list; applet availability unchecked"
+  warn "cannot run this busybox on this host; applet availability unchecked"
 fi
 
 # Applets the boot path cannot work without, as opposed to ones that are

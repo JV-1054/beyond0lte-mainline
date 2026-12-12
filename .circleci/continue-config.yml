@@ -186,7 +186,19 @@ jobs:
             printf '<AsicVersion=0x004775B0>\n' > stub-bbd.h
             mkdir -p stub-modules/0.0-qemu
 
+            # The initramfs is arm64 and this host is amd64, so the
+            # build script cannot ask that busybox for --list and, by
+            # design, will not try. Read the names out of the binary
+            # instead: same source, no execution, and the applet check
+            # stays real on the one machine where it can be run before
+            # a handset boot.
+            perl scripts/busybox-applets.pl alpine-bb/bin/busybox.static \
+              > busybox-applets.txt
+            test -s busybox-applets.txt
+            echo "BUSYBOX: $(wc -l <busybox-applets.txt) applets read from the binary"
+
             BUSYBOX_BIN="$PWD/alpine-bb/bin/busybox.static" \
+              BUSYBOX_APPLETS_FILE="$PWD/busybox-applets.txt" \
               scripts/build-test-initramfs.sh \
               stub-modules stub-bbd.h qemu-initramfs.cpio.gz
             test -s qemu-initramfs.cpio.gz
