@@ -447,7 +447,7 @@ The kernel side is ready for whatever is there:
 | Needed to mount an Android root | Config |
 | --- | --- |
 | UFS host controller and PHY | `SCSI_UFSHCD`, `SCSI_UFS_EXYNOS`, `PHY_SAMSUNG_UFS` |
-| ext4, f2fs, erofs | `EXT4_FS`, `F2FS_FS`, `EROFS_FS`, `F2FS_FS_COMPRESSION` |
+| ext4 and f2fs | `EXT4_FS`, `F2FS_FS`, `F2FS_FS_COMPRESSION` |
 | dm-linear for super, dm-verity | `BLK_DEV_DM`, `DM_VERITY` |
 | fscrypt, inlinecrypt | `FS_ENCRYPTION`, `CRYPTO_XTS` |
 
@@ -471,9 +471,18 @@ never chosen by number:
 2. `/dev/block/by-name/system`, then `/dev/disk/by-partlabel/system`;
 3. `/dev/sda25`, the partition the bootloader admits it writes to.
 
-Then the filesystem type: `erofs`, `ext4` and `f2fs`, in that order,
-because `vendor/etc/fstab*` lists more than one of them for the same
-partition and an image may swap them.
+Then the filesystem type: `ext4` and `f2fs`, in that order, because
+`vendor/etc/fstab*` lists more than one of them for the same partition and
+an image may swap them.
+
+`erofs` is not in that list, and a flash found out why. It was tried here
+because the vendor fstab mentions it, but the ROM that has to mount these
+partitions reads its own `fs_mgr` first: LineageOS 23.2's
+`android_system_core/fs_mgr/fs_mgr.cpp` recognises exactly two names,
+`"ext4"` and `"f2fs"`. A system image this ROM could not mount itself is
+not a system image this ROM ships. So an `erofs` attempt can only ever
+succeed on a partition that is already something else — and on the handset
+none of the three mounted, which is what the probe below exists to explain.
 
 If it mounts and `/system/bin/init` is executable, stage 1 mounts
 `vendor`, `product`, `odm` and `system_ext` at the paths stage 2 expects,

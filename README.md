@@ -27,7 +27,7 @@
 | Bring-up `/init` | Verified on a real aarch64 kernel under QEMU, reaching the `ALIVE` heartbeat |
 | Device boot | The kernel runs on the handset; the boot image is flashed, the boot partition is restorable from `adb`, and the phone comes back |
 | Hand-off | Works, but the flag was never consumed on this SoC until now (see below) |
-| **Booting a ROM** | **Not yet** — stage 1 hands over as soon as it finds a `/system/bin/init`, and no ROM has been confirmed there; see [`docs/bringup.md` §8](docs/bringup.md) |
+| **Booting a ROM** | **Not yet** — stage 1 now reaches and probes the ROM's partition, but none of `ext4`, `f2fs` or `erofs` mounted it, so `/system/bin/init` was never reached; see [`docs/bringup.md` §8](docs/bringup.md) |
 | Rollback image | The handset's own boot image, hash-pinned and checked against the device |
 | Flashable package | `redline-flash.tar` — one member, `boot.img`, published by CI with `SHA256SUMS` |
 
@@ -44,7 +44,7 @@ The hardware has now been asked separately, and answered.
 | The watchdog stays fed | `WDLOG: petting /dev/watchdog0`, `WDLOG: petting loop running`, `PET n` every two seconds |
 | The boot image can be put back | `adb pull` of `boot`, `dd` back from a rooted Android or recovery, hash checked round trip |
 | The flash itself is repeatable | `scripts/odin-auto.ps1` drives the real Odin window and reads its verdict: `All threads completed. (succeed 1 / failed 0)` |
-| **The log hand-off actually fires** | **Not proven.** The scratch partition is `sda22`, not `mmcblk*p22`, so the old scan found nothing and `#REDLINE-LOG-V1` was never written. Detection is fixed, not yet re-flashed |
+| **The log hand-off actually fires** | **Fires.** The hand-off completed on the flashed image and the marker stream is live over USB (`VID_04E8&PID_6860`, `REDLINE 7.2`). Reading it back out of `sda22` is still unproven — the old scan missed that partition, and the fix has not been re-read |
 
 The interesting one is the hand-off, and it has two halves. The reboot was
 refused with `-EINVAL` for a long time, because the helper passed

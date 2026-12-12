@@ -791,7 +791,7 @@ ROM_WHY=""
 
 rom_try_mount () {
   local dev="$1" dir="$2" t
-  for t in erofs ext4 f2fs; do
+  for t in ext4 f2fs; do
     mount -t "$t" -o ro "$dev" "$dir" 2>/dev/null || continue
     echo "$t"
     return 0
@@ -829,7 +829,7 @@ if [ -d /system ] && [ -z "$ROM_WHY" ]; then
   if [ -z "$SYS_DEV" ]; then
     ROM_WHY="no system partition to mount"
   else
-    FSTYPE=$(rom_try_mount "$SYS_DEV" /system) || ROM_WHY="$SYS_DEV did not mount as erofs, ext4 or f2fs"
+    FSTYPE=$(rom_try_mount "$SYS_DEV" /system) || ROM_WHY="$SYS_DEV did not mount as ext4 or f2fs"
   fi
 fi
 
