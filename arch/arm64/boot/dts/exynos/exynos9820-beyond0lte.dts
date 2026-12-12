@@ -64,10 +64,21 @@
 		 *
 		 * does not reach ro.boot.boot_devices, which wants the short
 		 * form S-Boot writes (13d60000.ufs) and which first-stage
-		 * mount resolves through /dev/block/bootdevice/by-name - a
-		 * symlink that exists under S-Boot and not under us. Stage 1
-		 * does not need it, because it enumerates by-name and the dm
-		 * devices directly; first-stage mount does. */
+		 * mount resolves through /dev/block/platform/13d60000.ufs/
+		 * by-name - a directory that exists under S-Boot and, until
+		 * stage 1 started building it, not under us. See below.
+		 *
+		 * There is also no firmware/android/fstab node here, and that
+		 * node is what ueventd uses to name partitions: without it,
+		 * coldboot finds nothing to link, so /dev/block/.../by-name
+		 * is empty and every physical partition - /data, /metadata,
+		 * /cache, /efs - is invisible to Android. The first boot that
+		 * reached init proved it: fs_mgr mounted all five logical
+		 * partitions from the super metadata, then skipped every
+		 * physical one and rebooted on a read-only /data. Rather than
+		 * invent a DT schema for a kernel that does not parse one,
+		 * stage 1 creates those links from PARTNAME, or from the GPT
+		 * on the medium when the kernel publishes none. */
 		bootargs = "console=tty0 loglevel=7 printk.devkmsg=on androidboot.hardware=exynos9820 androidboot.super_partition=system androidboot.boot_devices=soc@0/13d60000.ufs androidboot.verifiedbootstate=orange androidboot.selinux=permissive androidboot.serialno=beyond0lte001 firmware_class.path=/vendor/firmware brcmfmac.roamoff=1 brcmfmac.host_wake=gpa0:7 pcie_aspm=off exynos9820_sleep.mode=3 pd_ignore_unused clk_ignore_unused pause_on_oops=1 s3c2410_wdt.tmr_atboot=0 handoff=download root=/dev/sda25 rootwait ro init=/init";
 
 		framebuffer0: framebuffer@ca000000 {
