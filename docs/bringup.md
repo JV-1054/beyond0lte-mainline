@@ -556,6 +556,51 @@ paper over the wrong mountpoint is gone. `switch_root` discards the
 initramfs and `exec`s, so from that moment the kernel has one PID 1 and
 it is the ROM's.
 
+#### What the first Android boot proved, and where it stopped
+
+That hand-over works. On the first boot after it went in, the console
+showed LineageOS 23.2's own `init` running on this kernel:
+
+```
+init: Parsing file /system/etc/init/hw/init.rc...
+libfs_mgr: Created logical partition system  on device /dev/block/dm-0
+libfs_mgr: __mount(source=/dev/block/dm-0,target=/system,type=ext4)=0
+libfs_mgr: __mount(source=/dev/block/dm-1,target=/vendor,type=erofs)=0
+libfs_mgr: __mount(source=/dev/block/dm-2,target=/product,type=ext4)=0
+libfs_mgr: __mount(source=/dev/block/dm-3,target=/odm,type=ext4)=0
+libfs_mgr: __mount(source=/dev/block/dm-4,target=/system_ext,type=ext4)=0
+init: processing action (post-fs-data)...
+```
+
+`fs_mgr` composed all five logical partitions from the super metadata
+itself and mounted every one, including the erofs `vendor` - which is
+the strongest evidence that `ext4`, `erofs` and `dm-linear` are all
+correct in this kernel.
+
+It then stopped, for a reason that had nothing to do with the
+filesystems:
+
+```
+libfs_mgr: Skipping '/dev/block/platform/13d60000.ufs/by-name/userdata'
+init: mkdir /data/ssh ... failed: Read-only file system
+init: Service bpfloader ... failed, shutting down system
+init: reboot,netbpfload-missing
+```
+
+Android names *physical* partitions through
+`/dev/block/platform/<host>/by-name/<label>`, and that directory is
+built by `ueventd` from the device tree's `firmware/android/fstab`
+node. This kernel's DTS has no such node - see the note in
+`exynos9820-beyond0lte.dts` - so `ueventd` coldbooted, found nothing to
+name, and `/data`, `/metadata`, `/cache`, `/efs` and `/sec_efs` were all
+missing. `/data` then came up read-only, and `bpfloader`, which carries
+`reboot_on_failure`, took the phone down.
+
+Stage 1 now builds that directory itself, from each device's `PARTNAME`
+and, where the kernel publishes none, straight from the GUID partition
+table on the medium. `/dev` is devtmpfs, which is one shared tree, so
+the links survive `init` mounting devtmpfs again.
+
 If anything is wrong it stays in the shell and says why, on the console
 and on every heartbeat:
 
