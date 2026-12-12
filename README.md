@@ -27,7 +27,7 @@
 | Bring-up `/init` | Verified on a real aarch64 kernel under QEMU, reaching the `ALIVE` heartbeat |
 | Device boot | The kernel runs on the handset; the boot image is flashed, the boot partition is restorable from `adb`, and the phone comes back |
 | Hand-off | Works, but the flag was never consumed on this SoC until now (see below) |
-| **Booting a ROM** | **Not yet** — stage 1 now reaches and probes the ROM's partition, but none of `ext4`, `f2fs` or `erofs` mounted it, so `/system/bin/init` was never reached; see [`docs/bringup.md` §8](docs/bringup.md) |
+| **Booting a ROM** | **Not yet** — `/system` is now located from the `super` partition's own metadata and mounted at its real offset; whether `/system/bin/init` runs from there is the open question; see [`docs/bringup.md` §8](docs/bringup.md) |
 | Rollback image | The handset's own boot image, hash-pinned and checked against the device |
 | Flashable package | `redline-flash.tar` — one member, `boot.img`, published by CI with `SHA256SUMS` |
 
@@ -235,7 +235,7 @@ The rollback is the handset's own boot image, hash-pinned in
 
 | Step | Why |
 | --- | --- |
-| Resolve what `dm-0` is | One `dmctl dump-table dm-0` decides whether `sda25` is the ROM's lower layer or stale — recovery writes there |
+| Where `/system` really is | Answered: a `dm-linear` slice of `super`, described only in its LP metadata — sector 2048 on this ROM |
 | Confirm the log hand-off | The scratch partition is now found as `sda22`; one boot should leave `REDLINE-LOG-V1` in it |
 | Watch stage 1 decide | One flash shows whether it finds `/system/bin/init`; `STAGE1_SHELL: <why>` names the blocker |
 | Touch panel and input | The phone becomes usable rather than merely alive |

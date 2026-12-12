@@ -117,6 +117,25 @@ root_check() {	# <label> <file>
 root_check 'boot image header cmdline' bootimg
 root_check 'device tree bootargs' devicetree
 
+# The container named in root= is not a filesystem: /system is a
+# dm-linear slice of it, recorded only in the LP metadata that stage 1
+# parses. If that parser is ever dropped or broken, the boot fails at the
+# mount with nothing on screen, so assert the pieces are present.
+lp_check() {
+	_r=scripts/build-test-initramfs.sh
+	_miss=
+	grep -q -- '1095520304' "$_r" || _miss="LP_A magic 0x414c5030"
+	grep -q -- 'Opt_sb\|sb=' "$_r" || _miss="$_miss ext4 sb= offset"
+	[ -s "$_r" ] || _miss="$_miss missing file"
+	if [ -z "$_miss" ]; then
+		printf 'PASS: stage 1 parses the super metadata for system\n'
+	else
+		printf 'FAIL: %s does not carry %s\n' "$_r" "$_miss" >&2
+		fail=1
+	fi
+}
+lp_check
+
 if [ "$fail" -ne 0 ]; then
 	printf 'CONFIG ASSERTIONS FAILED\n' >&2
 	exit 1
