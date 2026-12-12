@@ -67,7 +67,6 @@ CMDLINE = (
     " root=/dev/sda25"
     " rootwait"
 )
-)
 BOOT_PARTITION_SIZE = 57_671_680  # SM-G970F boot partition, measured
 SIZE_MARGIN = 2 * 1024 * 1024     # keep 2 MiB headroom, as upstream packager
 HEADER_V1_SIZE = 1648

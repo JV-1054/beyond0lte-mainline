@@ -295,6 +295,19 @@ jobs:
             # with the validate job so the two cannot drift.
             scripts/check-s10e-config.sh out/.config
 
+            # The packaging scripts' syntax, checked before the expensive
+            # part rather than after it. A stray ')' in
+            # package-boot-img.py cost a full 24-minute build: every
+            # earlier step passed, Image and modules were built, and the
+            # packager then died with SyntaxError. Nothing below needs a
+            # kernel built - only the interpreters that are already here.
+            echo "PHASE: packaging script syntax"
+            python3 -m py_compile scripts/package-boot-img.py
+            for _pl in scripts/package-avb.pl scripts/verify-avb.pl \
+                       scripts/package-odin.pl scripts/verify-boot-img.pl; do
+              perl -c "$_pl" >/dev/null
+            done
+
             # 'make kernelrelease' prints include/config/kernel.release as
             # it was when make parsed the Makefile, so on a fresh tree it
             # is the value from the base defconfig (beyond2lte). Force
