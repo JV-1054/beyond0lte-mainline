@@ -74,7 +74,7 @@ for applet in sh ash mount umount mountpoint cat ls uname dmesg hostname lsmod i
   md5sum sha1sum stat df du free ifconfig ip route ping netstat arp \
   tar gunzip bzip2 unzip xz sha256sum \
   uniq comm split seq nl tac printf test true false yes \
-  losetup mkswap swapon swapoff mknod \
+  losetup mkswap swapon swapoff mknod switch_root \
   clear wget telnetd httpd blkid od xxd hexdump; do
   ln -s busybox "$ROOT/bin/$applet"
 done
@@ -1031,14 +1031,23 @@ lp_find_super () {
 
 
 # The ROM is found by the one thing a bootable Android root cannot
-# boot without: /system/bin/init. Everything else is downstream of it.
-if [ ! -d /system ]; then
-  mkdir -p /system 2>/dev/null
-elif mountpoint -q /system 2>/dev/null; then
-  ROM_WHY="/system is already a mount"
+# boot without: init. Everything else is downstream of it.
+#
+# It is mounted at /rom, not /system, and that is not a preference. This
+# image is built to be the filesystem root: /init is a 16-byte symlink to
+# /system/bin/init and /bin is a symlink to /system/bin, both absolute.
+# Mounted at /system those links point back into themselves, which is why
+# an earlier attempt mounted the image correctly, found no init and
+# unmounted it again. Stage 1 ends with switch_root, exactly as the live
+# ROM does when it mounts this same image at /.
+ROMROOT=/rom
+if [ ! -d "$ROMROOT" ]; then
+  mkdir -p "$ROMROOT" 2>/dev/null
+elif mountpoint -q "$ROMROOT" 2>/dev/null; then
+  ROM_WHY="$ROMROOT is already a mount"
 fi
 
-if [ -d /system ] && [ -z "$ROM_WHY" ]; then
+if [ -d "$ROMROOT" ] && [ -z "$ROM_WHY" ]; then
   # 1. A filesystem that was attached before we got here - a dm device
   #    the bootloader composed, named after what it carries. Never
   #    guess by number: dm-0 is the ROM's root here and dm-41 is /data,
@@ -1069,20 +1078,22 @@ if [ -d /system ] && [ -z "$ROM_WHY" ]; then
       # 12288 = 8 KiB reserved + one 4 KiB geometry block: the first LP_A
       # slot. 8192 would be the geometry backup, kept as an echo of the
       # layout rather than a guess.
-      if FSTYPE=$(lp_compose "$SUPER_DEV" 12288 system 2>/dev/null); then
-        say "LP: /system mounted from $SUPER_DEV via its metadata"
-        # The image keeps init at system/bin/init relative to its own
-        # root, so /system/system/bin/init once mounted. The bind mounts
-        # below make that reachable as /system/bin/init, which is the
-        # path stage 2 expects, so prefer the bound path and fall back to
-        # the image's own only if the bind cannot be made.
-        if [ -x /system/system/bin/init ]; then
+      if FSTYPE=$(lp_compose "$SUPER_DEV" 12288 system "$ROMROOT" 2>/dev/null); then
+        say "LP: the ROM root is mounted from $SUPER_DEV via its metadata"
+        # The image is the filesystem root, so init is at /init in it
+        # (a symlink to /system/bin/init) or at /system/bin/init. Both
+        # are inside $ROMROOT, and both resolve correctly once
+        # switch_root has made $ROMROOT the root.
+        if [ -x "$ROMROOT/system/bin/init" ]; then
           INIT_PATH=/system/bin/init
-          say "LP: init is /system/system/bin/init in the image"
-        elif [ -x /system/bin/init ]; then
-          INIT_PATH=/system/bin/init
+          say "LP: the image carries system/bin/init"
+        elif [ -x "$ROMROOT/init" ]; then
+          INIT_PATH=/init
+          say "LP: the image carries init at its root"
         else
           INIT_PATH=""
+          say "LP: no init in the image - listing it below"
+          ls "$ROMROOT" 2>/dev/null | head -20 > "$OUT" 2>/dev/null
         fi
         ROM_WHY=""
       else
@@ -1097,8 +1108,8 @@ if [ -d /system ] && [ -z "$ROM_WHY" ]; then
       say "LP: no super device found (looked for by-name/super, by-name/system, /dev/sda25)"
       COLLECT=1
     fi
-    if [ ! mountpoint -q /system 2>/dev/null ]; then
-      FSTYPE=$(rom_try_mount "$SYS_DEV" /system) || ROM_WHY="$SYS_DEV did not mount as ext4 or f2fs"
+    if [ ! mountpoint -q "$ROMROOT" 2>/dev/null ]; then
+      FSTYPE=$(rom_try_mount "$SYS_DEV" "$ROMROOT") || ROM_WHY="$SYS_DEV did not mount as ext4 either"
     fi
   fi
 fi
@@ -1149,9 +1160,9 @@ fi
 
 if [ -z "$ROM_WHY" ] && [ -z "$INIT_PATH" ]; then
   ROM_WHY="no init in the image on $SYS_DEV ($FSTYPE)"
-  say "LP: neither /system/bin/init nor /system/system/bin/init exists after the mount"
-  ls /system 2>/dev/null | head -20 > "$OUT" 2>/dev/null
-  umount /system 2>/dev/null
+  say "LP: neither \$ROMROOT/system/bin/init nor \$ROMROOT/init exists after the mount"
+  ls "$ROMROOT" 2>/dev/null | head -20 > "$OUT" 2>/dev/null
+  umount "$ROMROOT" 2>/dev/null
 fi
 
 if [ -z "$ROM_WHY" ]; then
@@ -1163,12 +1174,14 @@ if [ -z "$ROM_WHY" ]; then
   # read-only world where stage 2 expects to find it.
   for pair in "vendor:/vendor" "product:/product" "odm:/odm" "system_ext:/system_ext"; do
     name=${pair%%:*}
-    dir=${pair##*:}
+    dir="$ROMROOT${pair##*:}"
     # These live in the same container, as sibling slices of the same
-    # metadata. Mount them the same way /system was mounted: a loop
+    # metadata. Mount them the same way the root was mounted: a loop
     # device at the extent the metadata gives. A bare mount of the
     # container would read the reserved area and fail, which is what
-    # this used to do.
+    # this used to do. They go under $ROMROOT so that switch_root makes
+    # them /vendor, /product and so on, where a first-stage Android
+    # mount would find them already present.
     if [ -n "$SUPER_DEV" ] && \
        lp_compose "$SUPER_DEV" 12288 "$name" "$dir" >/dev/null 2>&1; then
       say "STAGE1: $name mounted from $SUPER_DEV via its metadata"
@@ -1203,9 +1216,11 @@ if [ -z "$ROM_WHY" ]; then
   # image - no symlink needed. If a ROM asks for something else, and it
   # is not there, the exec will fail and say so, which is more useful
   # than a symlink to a path nothing reads.
-  INTERP=$(sed -n 's/.*program interpreter: \(.*\)\]/\1/p' "${INIT_PATH:-/system/bin/init}" 2>/dev/null | head -n 1)
-  if [ -n "$INTERP" ] && [ ! -e "$INTERP" ]; then
-    say "STAGE1: $INTERP (the interpreter ${INIT_PATH:-/system/bin/init} asks for) is missing"
+  INTERP=$(sed -n 's/.*program interpreter: \(.*\)\]/\1/p' "$ROMROOT$INIT_PATH" 2>/dev/null | head -n 1)
+  if [ -n "$INTERP" ] && [ ! -e "$ROMROOT$INTERP" ]; then
+    say "STAGE1: $INTERP (the interpreter $INIT_PATH asks for) is missing from the image"
+  elif [ -n "$INTERP" ]; then
+    say "STAGE1: $INIT_PATH asks for $INTERP, present in the image"
   fi
   # S-Boot leaves /dev/block/bootdevice -> the UFS host behind; we do not.
   # Android's first-stage mount resolves partitions through it, and a
@@ -1225,39 +1240,39 @@ if [ -z "$ROM_WHY" ]; then
       say "STAGE1: no /dev/block/bootdevice (boot_devices=${BOOTDEV:-unset})"
     fi
   fi
-  # init names its libraries by absolute path - /system/lib64/libc.so and
-  # friends - and this image keeps them one level down, at system/lib64
-  # relative to its own root. Mounted at /system that path resolves to
-  # /system/system/lib64, so without the bind mounts below init finds an
-  # empty /system/lib64 and cannot start at all. Verified on the ROM:
-  # the image root holds system/bin/init, system/bin/bootstrap/linker64
-  # and system/lib64 (687 entries), and the image root is what the live
-  # ROM mounts at /.
-  for p in lib64 lib bin etc; do
-    [ -d "/system/system/$p" ] || continue
-    mkdir -p "/system/$p" 2>/dev/null
-    if mount --bind "/system/system/$p" "/system/$p" 2>/dev/null; then
-      say "STAGE1: /system/$p -> /system/system/$p"
-    else
-      say "STAGE1: could not bind /system/system/$p onto /system/$p"
-    fi
-  done
+  # The image is the filesystem root, so it has to become the root. That
+  # is what switch_root is for, and it is what makes the absolute
+  # symlinks inside the image resolve: /init -> /system/bin/init and
+  # /bin -> /system/bin point at paths that only mean anything once the
+  # image is /. Mounting it at /system instead - which is what this did -
+  # makes both links point back into themselves, so the mount succeeds
+  # and every path inside it is empty or missing. That was build 257: a
+  # clean ext4 mount of the right slice, and no init to exec.
+  #
+  # switch_root discards the initramfs, moves $ROMROOT to /, chroots and
+  # execs. From here the kernel has exactly one PID 1, and it is the
+  # ROM's.
   export ANDROID_ROOT=/system
   export ANDROID_DATA=/data
-  say "STAGE1: $FSTYPE on $SYS_DEV carries ${INIT_PATH:-/system/bin/init}"
-  say "STAGE1: mounts: $(mount | grep -E ' /(system|vendor|product|odm|system_ext) ' | tr '\n' '|')"
-  say "STAGE1: exec ${INIT_PATH:-/system/bin/init}"
-  echo "MARKER: STAGE1_EXEC" > "$OUT" 2>/dev/null
+  say "STAGE1: $FSTYPE on $SYS_DEV carries $INIT_PATH"
+  say "STAGE1: mounts: $(mount | grep -E " $ROMROOT" | tr '\n' '|' | cut -c1-160)"
+  say "STAGE1: switch_root $ROMROOT $INIT_PATH"
+  echo "MARKER: STAGE1_SWITCH_ROOT" > "$OUT" 2>/dev/null
+  # switch_root will not cross the root without these inside it, and
+  # they must be real directories in the new root, not symlinks to the
+  # initramfs we are about to discard.
+  for d in dev proc sys; do
+    [ -d "$ROMROOT/$d" ] || mkdir -p "$ROMROOT/$d" 2>/dev/null
+  done
   sync
-  # exec, not fork: from here on this kernel has exactly one PID 1, and
-  # it is the ROM's. If it fails to start, the shell below is gone too,
-  # which is the honest outcome - a half-started Android is not a boot.
-  exec "${INIT_PATH:-/system/bin/init}"
-  say "STAGE1: exec returned rc=$?"
+  # No bind mounts: with the image as /, /system/lib64 is simply the
+  # image's own system/lib64, which is where the ROM keeps it.
+  exec switch_root "$ROMROOT" "$INIT_PATH"
+  say "STAGE1: switch_root returned rc=$? - the image could not become the root"
 fi
 
 say "STAGE1: staying in the bring-up shell - $ROM_WHY"
-say "STAGE1: system=$(ls /system 2>/dev/null | tr '\n' ' ' | cut -c1-120)"
+say "STAGE1: image root=$(ls "$ROMROOT" 2>/dev/null | tr '\n' ' ' | cut -c1-140)"
 echo "MARKER: STAGE1_SHELL: $ROM_WHY" > "$OUT" 2>/dev/null
 
 # The mount has been tried and it failed - that is why this line is
