@@ -74,7 +74,7 @@ for applet in sh ash mount umount mountpoint cat ls uname dmesg hostname lsmod i
   md5sum sha1sum stat df du free ifconfig ip route ping netstat arp \
   tar gunzip bzip2 unzip xz sha256sum \
   uniq comm split seq nl tac printf test true false yes \
-  clear wget telnetd httpd; do
+  clear wget telnetd httpd blkid od xxd hexdump; do
   ln -s busybox "$ROOT/bin/$applet"
 done
 
@@ -831,6 +831,50 @@ if [ -d /system ] && [ -z "$ROM_WHY" ]; then
   else
     FSTYPE=$(rom_try_mount "$SYS_DEV" /system) || ROM_WHY="$SYS_DEV did not mount as erofs, ext4 or f2fs"
   fi
+fi
+
+# When that last resort fails there is one useful question and this is it:
+# what is actually on the block devices? Every mount attempt at sda25 came
+# back refused, and the guesswork after that is which slice holds the
+# filesystem, whether the bootloader composed a dm device to carry it, and
+# where by-name points - none of which is visible from a single line that
+# says "did not mount". So say it once, from the device, and stop guessing.
+rom_probe () {
+  local d n t
+  say "PROBE: by-name entries:"
+  if [ -d /dev/block/by-name ]; then
+    for d in /dev/block/by-name/*; do
+      [ -e "$d" ] || continue
+      say "PROBE:   $(basename "$d") -> $(readlink -f "$d" 2>/dev/null || echo ?)"
+    done
+  else
+    say "PROBE:   /dev/block/by-name does not exist"
+  fi
+  say "PROBE: dm devices:"
+  for d in /dev/block/dm-*; do
+    [ -b "$d" ] || continue
+    say "PROBE:   $(basename "$d") = $(cat "/sys/block/$(basename "$d")/dm/name" 2>/dev/null || echo ?)"
+  done
+  say "PROBE: block devices with a recognised filesystem:"
+  for d in /dev/block/sda* /dev/block/dm-* /dev/block/mmcblk*; do
+    [ -b "$d" ] || continue
+    # blkid is in the busybox set; it reads the superblock, not the mount
+    # table, so this works on a device nothing has been able to mount.
+    t=$(blkid -o value -s TYPE "$d" 2>/dev/null)
+    n=$(blkid -o value -s LABEL "$d" 2>/dev/null)
+    [ -n "$t" ] && say "PROBE:   $d type=$t label=${n:--}"
+  done
+  say "PROBE: the device that was chosen: ${SYS_DEV:-none}, FSTYPE=${FSTYPE:-none}"
+  for d in /dev/block/sda25 /dev/block/by-name/system; do
+    [ -b "$d" ] || { say "PROBE:   $d is not a block device"; continue; }
+    # ext4 puts its magic 0xEF53 at 0x438, f2fs at 0x400 - reading 8 bytes
+    # from each tells us which, if either, without a mount to disagree.
+    say "PROBE:   $d @0x400=$(dd if="$d" bs=1 skip=1024 count=4 2>/dev/null | od -An -tx1 | tr -d ' \n') @0x438=$(dd if="$d" bs=1 skip=1080 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+  done
+}
+
+if [ -n "$ROM_WHY" ] && [ -n "$SYS_DEV" ]; then
+  rom_probe
 fi
 
 if [ -z "$ROM_WHY" ] && [ ! -x /system/bin/init ]; then
