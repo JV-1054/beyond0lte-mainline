@@ -799,6 +799,129 @@ rom_try_mount () {
   return 1
 }
 
+# ---------------------------------------------------------------------
+# The super partition, composed the way Android's init composes it.
+#
+# /dev/sda25 is not a filesystem and never was. It is the *container*:
+#
+#     0     .. 4 KiB        LpMetadataGeometry (magic 0x616c4467)
+#     4 KiB .. 8 KiB        geometry backup
+#     8 KiB .. 8+1 MiB      LP_A metadata  (magic 0x414c5030, "LP_A")
+#     ...                    backups of each slot
+#     first_logical_sector   the logical partitions themselves
+#
+# and system, vendor, product, odm and system_ext are dm-linear slices of
+# it, described only in that metadata. Reading sda25 directly returns
+# zeros for exactly that reason - everything lives past the reserved
+# area, at sector 2048 on this phone - and a mount attempt there can only
+# ever fail. The old code did not know this and reported "did not mount".
+#
+# The layout below is LpMetadataHeader from
+#   system/core/fs_mgr/liblp/include/liblp/metadata_format.h
+# read little-endian, every field the width that header says:
+#
+#   0  magic u32      4  major u16    6  minor u16   8  header_size u32
+#   12 header_checksum u8[32]        44 tables_size u32
+#   48 tables_checksum u8[32]
+#   80 partitions   { u32 offset, u32 num_entries, u32 entry_size }
+#   92 extents      { ... }          104 groups     { ... }
+#   116 block_devices { ... }
+#
+# A partition entry is name[36] then u32 attributes, first_extent_index,
+# num_extents, group_index. An extent is u64 num_sectors, u32 target_type,
+# u64 target_data, u32 target_source; target_type 0 is dm-linear and
+# target_data is the starting sector inside the container.
+# ---------------------------------------------------------------------
+
+# le_u32 <file> <offset> -- one little-endian 32-bit word, decimal.
+le_u32 () {
+  dd if="$1" bs=1 skip="$2" count=4 2>/dev/null | od -An -tu4 | tr -d ' '
+}
+
+# le_u64 <file> <offset>
+le_u64 () {
+  local lo hi
+  lo=$(le_u32 "$1" "$2") || return 1
+  hi=$(le_u32 "$1" "$(( $2 + 4 ))") || return 1
+  echo $(( lo + hi * 4294967296 ))
+}
+
+# lp_compose <container> <metadata-offset> <dm-name> <out-dir> -- map one
+# logical partition and echo the device that appears. Returns non-zero and
+# says why if the metadata does not describe it.
+lp_compose () {
+  local dev="$1" meta="$2" want="$3" hdr hsz magic major
+  hdr=/tmp/.lp_hdr; : > "$hdr" 2>/dev/null || hdr=/run/.lp_hdr
+  dd if="$dev" bs=1 skip="$meta" count=256 2>/dev/null > "$hdr" || return 1
+  magic=$(le_u32 "$hdr" 0)
+  if [ "$magic" != "1095520304" ]; then   # 0x414c5030, "LP_A"
+    echo "metadata at $meta is not LP (magic $magic)"
+    rm -f "$hdr"; return 1
+  fi
+  major=$(dd if="$hdr" bs=1 skip=4 count=2 2>/dev/null | od -An -tu2 | tr -d ' ')
+  hsz=$(le_u32 "$hdr" 8)
+  # Table descriptors are relative to the end of the header, and each
+  # entry has its own size - read it, never assume it.
+  local poff pnum psz eoff enum esz
+  poff=$(le_u32 "$hdr" 80); pnum=$(le_u32 "$hdr" 84); psz=$(le_u32 "$hdr" 88)
+  eoff=$(le_u32 "$hdr" 92); enum=$(le_u32 "$hdr" 96); esz=$(le_u32 "$hdr" 100)
+  rm -f "$hdr"
+  say "LP: version $major at $meta, $pnum partitions of $psz bytes, $enum extents of $esz"
+
+  local i name first num ext_off
+  i=0
+  while [ "$i" -lt "$pnum" ]; do
+    name=$(dd if="$dev" bs=1 skip=$(( meta + hsz + poff + i * psz )) count=36 2>/dev/null | tr -d '\000')
+    if [ "$name" = "$want" ]; then
+      # first_extent_index sits at +40, num_extents at +44
+      local ent=$(( meta + hsz + poff + i * psz ))
+      local eidx en
+      eidx=$(dd if="$dev" bs=1 skip=$(( ent + 40 )) count=4 2>/dev/null | od -An -tu4 | tr -d ' ')
+      en=$(dd if="$dev" bs=1 skip=$(( ent + 44 )) count=4 2>/dev/null | od -An -tu4 | tr -d ' ')
+      say "LP: $want is partition $i, $en extent(s) from $eidx"
+      # One extent is the normal case, and it needs no device mapper at
+      # all: the kernel mounts a window into the container directly, with
+      # ext4's sb= option naming where the superblock sits. That matters
+      # here because this initramfs has no dmsetup (busybox has no such
+      # applet) and fs_mgr's own device mapper is not available to us.
+      if [ "$en" = "1" ]; then
+        local eo=$(( meta + hsz + eoff + eidx * esz ))
+        # Extents are in 512-byte sectors. ext4 counts s_sb_block in
+        # 1024-byte units (EXT4_MIN_BLOCK_SIZE), so sectors / 2.
+        local start_kib start_off
+        local start
+        start=$(dd if="$dev" bs=1 skip=$(( eo + 12 )) count=8 2>/dev/null \
+                | od -An -tu8 | tr -d ' ')
+        start_kib=$(( start / 2 ))
+        say "LP: $want starts at sector $start = sb=$start_kib"
+        if mount -t ext4 -o ro,sb="$start_kib" "$dev" /system 2>/dev/null; then
+          echo ext4
+          return 0
+        fi
+        mount -t f2fs -o ro "$dev" /system 2>/dev/null && { echo f2fs; return 0; }
+        say "LP: mounting $dev +$start_kib KiB did not work"
+        return 1
+      fi
+      say "LP: $want spans $en extents, which needs device mapper"
+      return 1
+    fi
+    i=$(( i + 1 ))
+  done
+  echo "no partition named $want in the metadata"
+  return 1
+}
+
+# lp_find_super -- the block device carrying the LP metadata. PROP and
+# the device tree name it, and by-name links agree; try them in order.
+lp_find_super () {
+  local d
+  for d in /dev/block/by-name/super /dev/block/by-name/system /dev/sda25; do
+    [ -b "$d" ] && { echo "$d"; return 0; }
+  done
+  return 1
+}
+
+
 # The ROM is found by the one thing a bootable Android root cannot
 # boot without: /system/bin/init. Everything else is downstream of it.
 if [ ! -d /system ]; then
@@ -829,7 +952,25 @@ if [ -d /system ] && [ -z "$ROM_WHY" ]; then
   if [ -z "$SYS_DEV" ]; then
     ROM_WHY="no system partition to mount"
   else
-    FSTYPE=$(rom_try_mount "$SYS_DEV" /system) || ROM_WHY="$SYS_DEV did not mount as ext4 or f2fs"
+    # Whatever by-name calls "system" here is the super container, not a
+    # filesystem: system is a dm-linear slice recorded in its metadata.
+    # Ask the metadata where that slice starts, then mount the container
+    # at that offset - mounting the container's start cannot work and
+    # used to waste the boot finding that out.
+    if SUPER_DEV=$(lp_find_super 2>/dev/null); then
+      # 12288 = 8 KiB reserved + one 4 KiB geometry block: the first LP_A
+      # slot. 8192 would be the geometry backup, kept as an echo of the
+      # layout rather than a guess.
+      if FSTYPE=$(lp_compose "$SUPER_DEV" 12288 system 2>/dev/null); then
+        say "LP: /system mounted from $SUPER_DEV via its metadata"
+        ROM_WHY=""
+      else
+        say "LP: could not mount system from metadata, falling back"
+      fi
+    fi
+    if [ ! mountpoint -q /system 2>/dev/null ]; then
+      FSTYPE=$(rom_try_mount "$SYS_DEV" /system) || ROM_WHY="$SYS_DEV did not mount as ext4 or f2fs"
+    fi
   fi
 fi
 
