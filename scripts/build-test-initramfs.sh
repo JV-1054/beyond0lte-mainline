@@ -1304,8 +1304,12 @@ if [ -z "$ROM_WHY" ]; then
   sync
   # No bind mounts: with the image as /, /system/lib64 is simply the
   # image's own system/lib64, which is where the ROM keeps it.
-  exec switch_root "$ROMROOT" "$INIT_PATH"
-  say "STAGE1: switch_root returned rc=$? - the image could not become the root"
+  #
+  # The shell is gone the moment this exec succeeds, so the exit is not
+  # guarded with a test that could never run: switch_root either replaces
+  # this process or returns non-zero having said why on stderr, which
+  # goes to the console and to LOGFILE.
+  exec switch_root "$ROMROOT" "$INIT_PATH" 2>>"$LOGFILE"
 fi
 
 say "STAGE1: staying in the bring-up shell - $ROM_WHY"
