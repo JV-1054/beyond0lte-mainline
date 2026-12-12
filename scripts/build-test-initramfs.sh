@@ -1187,6 +1187,23 @@ if [ -z "$ROM_WHY" ]; then
       say "STAGE1: no /dev/block/bootdevice (boot_devices=${BOOTDEV:-unset})"
     fi
   fi
+  # init names its libraries by absolute path - /system/lib64/libc.so and
+  # friends - and this image keeps them one level down, at system/lib64
+  # relative to its own root. Mounted at /system that path resolves to
+  # /system/system/lib64, so without the bind mounts below init finds an
+  # empty /system/lib64 and cannot start at all. Verified on the ROM:
+  # the image root holds system/bin/init, system/bin/bootstrap/linker64
+  # and system/lib64 (687 entries), and the image root is what the live
+  # ROM mounts at /.
+  for p in lib64 lib bin etc; do
+    [ -d "/system/system/$p" ] || continue
+    mkdir -p "/system/$p" 2>/dev/null
+    if mount --bind "/system/system/$p" "/system/$p" 2>/dev/null; then
+      say "STAGE1: /system/$p -> /system/system/$p"
+    else
+      say "STAGE1: could not bind /system/system/$p onto /system/$p"
+    fi
+  done
   export ANDROID_ROOT=/system
   export ANDROID_DATA=/data
   say "STAGE1: $FSTYPE on $SYS_DEV carries /system/bin/init"
