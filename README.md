@@ -22,7 +22,7 @@
 
 | Area | State |
 | --- | --- |
-| CI pipeline | Operational — skips the expensive gate for prose, runs config, QEMU boot, kernel build and package assembly |
+| CI pipeline | Runs config, QEMU boot, kernel build and package assembly. The cheap gate is meant to skip the build for prose; it decides, but whether it *skips* is not yet proven — the answer has never crossed a job boundary successfully until now |
 | Kernel tree | Verified at build time — release string, configuration assertions, DTB markers |
 | Bring-up `/init` | Verified on a real aarch64 kernel under QEMU, reaching the `ALIVE` heartbeat |
 | Device boot | The kernel runs on the handset; the boot image is flashed, the boot partition is restorable from `adb`, and the phone comes back |
@@ -69,8 +69,15 @@ never told where a root was. S-Boot builds the command line from the boot
 image header, uniLoader does not fill that header in, and neither the
 header nor the device tree named a `root=`, so nothing was mounted and the
 kernel never ran the initramfs's `/init`. Both now say
-`root=/dev/sda25 rootwait`. That is the change the next flash tests, and
-whether it hands over is still unproven.
+`root=/dev/sda25 rootwait init=/init`, the first two asserted on both by
+the config gate. That is the change the next flash tests, and whether it
+hands over is still unproven.
+
+One thing that flash is expected to expose rather than prove: `init`
+takes its properties from `/system/etc/prop.default`, and this ROM ships
+no such file anywhere, so `ro.boot.*` has nothing to seed it. If stage 1
+execs the ROM's `init` and Android then fails to find its own root, that
+is the gap — not the hand-over, which by then has already worked.
 
 ## Overview
 
