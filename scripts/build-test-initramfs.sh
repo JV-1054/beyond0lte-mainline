@@ -962,11 +962,15 @@ lp_compose () {
         lp_note "$want: sector $start = byte $bytes, size $(( secs / 2048 )) MiB, magic=$(dd if="$dev" bs=1 skip=$(( bytes + 1080 )) count=2 2>/dev/null | od -An -tx1 | tr -d ' \n') (want 53ef)"
         loop=$(losetup -f 2>/dev/null)
         if [ -z "$loop" ]; then
-          lp_note "no free loop device"
+          lp_note "no free loop device (losetup -f said nothing)"
           return 1
         fi
-        if ! losetup -o "$bytes" --sizelimit "$sizelimit" "$loop" "$dev"; then
-          lp_note "losetup -o $bytes failed on $dev"
+        # busybox losetup accepts only c d P o: f a r - no --sizelimit.
+        # That is fine: the filesystem is bounded by the container, which
+        # ends exactly where the next slice begins, and mounting reads
+        # nothing past the superblock and the group descriptors anyway.
+        if ! lp_out=$(losetup -o "$bytes" "$loop" "$dev" 2>&1); then
+          lp_note "losetup -o $bytes on $loop from $dev failed: ${lp_out:-<no output>}"
           return 1
         fi
         lp_note "loop device is $loop"
